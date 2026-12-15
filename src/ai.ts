@@ -1,8 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
-import { readFileSync } from 'node:fs';
-import { CATEGORIES, firstValid, loadPersonaPrompt, pickFreeModels, type AiResult, type Provider } from './parse.ts';
+import { CATEGORIES, firstValid, pickFreeModels, type AiResult, type Provider } from './parse.ts';
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 const OPENROUTER_RETRIES = 3;
 const FETCH_TIMEOUT_MS = 20_000;
@@ -29,16 +28,8 @@ const RESPONSE_SCHEMA = {
   required: ['intent', 'reply', 'expenses'],
 } as const;
 
-let cachedPersona: string | null = null;
-function personaPrompt(): string {
-  if (!cachedPersona) {
-    cachedPersona = loadPersonaPrompt(readFileSync(new URL('../PERSONA.md', import.meta.url), 'utf8'));
-  }
-  return cachedPersona;
-}
-
-export function buildSystemInstruction(today: string, weekSummary: string): string {
-  return `${personaPrompt()}
+export function buildSystemInstruction(personaPrompt: string, today: string, weekSummary: string): string {
+  return `${personaPrompt.trim()}
 
 Konteks hari ini (WIB): ${today}
 Ringkasan pengeluaran 7 hari terakhir user:
@@ -97,23 +88,26 @@ async function callOpenRouter(apiKey: string, model: string, system: string, use
 }
 
 export async function analyzeMessage(params: {
+  personaPrompt: string;
   userText: string;
   today: string;
   weekSummary: string;
   geminiApiKey?: string;
+  geminiModel?: string;
   openrouterApiKey?: string;
 }): Promise<AiResult | null> {
-  const system = buildSystemInstruction(params.today, params.weekSummary);
+  const system = buildSystemInstruction(params.personaPrompt, params.today, params.weekSummary);
+  const model = params.geminiModel?.trim() || DEFAULT_GEMINI_MODEL;
 
   if (params.geminiApiKey) {
     const ai = new GoogleGenAI({ apiKey: params.geminiApiKey });
     const primary = await firstValid(
       [
         {
-          name: `gemini:${GEMINI_MODEL}`,
+          name: `gemini:${model}`,
           run: async () => {
             const interaction = await ai.interactions.create({
-              model: GEMINI_MODEL,
+              model,
               input: params.userText,
               system_instruction: system,
               store: false,
@@ -136,9 +130,9 @@ export async function analyzeMessage(params: {
 
   try {
     const freeModels = await fetchOpenRouterFreeModels(params.openrouterApiKey);
-    const fallbacks: Provider[] = freeModels.map((model) => ({
-      name: `openrouter:${model}`,
-      run: () => callOpenRouter(params.openrouterApiKey!, model, system, params.userText),
+    const fallbacks: Provider[] = freeModels.map((freeModel) => ({
+      name: `openrouter:${freeModel}`,
+      run: () => callOpenRouter(params.openrouterApiKey!, freeModel, system, params.userText),
     }));
     return firstValid(fallbacks, params.today);
   } catch (err) {

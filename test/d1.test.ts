@@ -1,0 +1,56 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../src/db.ts';
+import { d1Store, type D1Like } from '../src/d1.ts';
+
+/** Minimal in-memory D1 mock backed by node:sqlite so SQL queries are tested for real. */
+function fakeD1(): D1Like {
+  const db = openDb(':memory:');
+  const wrap = (sql: string, args: unknown[] = []) => ({
+    bind: (...next: unknown[]) => wrap(sql, next),
+    run: async () => {
+      db.prepare(sql).run(...(args as never[]));
+      return {};
+    },
+    all: async <T>() => ({ results: db.prepare(sql).all(...(args as never[])) as T[] }),
+    first: async <T>() => (db.prepare(sql).get(...(args as never[])) as T | undefined) ?? null,
+    _sql: sql,
+    _args: args,
+  });
+  return {
+    prepare: (sql: string) => wrap(sql),
+    batch: async (stmts: unknown[]) => {
+      db.exec('BEGIN');
+      try {
+        for (const s of stmts as { _sql: string; _args: unknown[] }[]) {
+          db.prepare(s._sql).run(...(s._args as never[]));
+        }
+        db.exec('COMMIT');
+        return [];
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    },
+  };
+}
+
+test('d1Store adds, lists, undoes batches and stores meta', async () => {
+  const store = d1Store(fakeD1());
+  await store.addExpenses(42, 10, [
+    { item: 'kopi', amount: 25000, category: 'Minuman', date: '2026-12-15' },
+    { item: 'parkir', amount: 5000, category: 'Transportasi', date: '2026-12-15' },
+  ]);
+  await store.addExpenses(42, 11, [{ item: 'bakso', amount: 20000, category: 'Makanan', date: '2026-12-15' }]);
+
+  const rows = await store.listExpenses(42, '2026-12-09', '2026-12-15');
+  assert.equal(rows.length, 3);
+
+  const removed = await store.undoLast(42);
+  assert.deepEqual(removed.map((r) => r.item), ['bakso']);
+  assert.equal((await store.listExpenses(42, '2026-12-09', '2026-12-15')).length, 2);
+
+  assert.equal(await store.getMeta('weekly_sent'), null);
+  await store.setMeta('weekly_sent', '2026-12-20');
+  assert.equal(await store.getMeta('weekly_sent'), '2026-12-20');
+});

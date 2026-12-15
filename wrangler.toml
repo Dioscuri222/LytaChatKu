@@ -1,0 +1,14 @@
+name = "mychat"
+main = "src/worker.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+# Sunday 20:00 WIB = 13:00 UTC
+[triggers]
+crons = ["0 13 * * SUN"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mychat-db"
+database_id = "ef1cbd8c-e80e-4136-bc5b-e213fe5f8aee"

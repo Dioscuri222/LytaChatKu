@@ -7,10 +7,15 @@
   },
   "scripts": {
     "start": "node src/bot.ts",
-    "test": "node --test"
+    "test": "node --test",
+    "cf:deploy": "wrangler deploy"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
     "grammy": "^1.48.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "wrangler": "^4.173.1"
   }
 }

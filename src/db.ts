@@ -60,3 +60,13 @@ export function getMeta(db: DatabaseSync, key: string): string | null {
 export function setMeta(db: DatabaseSync, key: string, value: string): void {
   db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, value);
 }
+
+export function sqliteStore(db: DatabaseSync) {
+  return {
+    addExpenses: async (userId: number, batch: number, expenses: Expense[]) => addExpenses(db, userId, batch, expenses),
+    undoLast: async (userId: number) => undoLast(db, userId),
+    listExpenses: async (userId: number, from: string, to: string) => listExpenses(db, userId, from, to),
+    getMeta: async (key: string) => getMeta(db, key),
+    setMeta: async (key: string, value: string) => setMeta(db, key, value),
+  };
+}

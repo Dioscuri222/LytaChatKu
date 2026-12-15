@@ -44,8 +44,8 @@ test('normalizeAiResult cleans a valid expense result', () => {
     intent: 'expense',
     reply: 'Oke, dicatat.',
     expenses: [
-      { item: 'kopi', amount: 25000, category: 'Minuman', date: '2026-12-14' },
-      { item: 'parkir', amount: 5000, category: 'Lainnya', date: TODAY },
+      { item: 'kopi', amount: 25000, category: 'Minuman', date: '2026-12-14', kind: 'expense' },
+      { item: 'parkir', amount: 5000, category: 'Lainnya', date: TODAY, kind: 'expense' },
     ],
   });
 });

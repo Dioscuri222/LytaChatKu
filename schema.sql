@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS expenses (
   amount INTEGER NOT NULL CHECK (amount > 0),
   category TEXT NOT NULL,
   date TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'expense',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

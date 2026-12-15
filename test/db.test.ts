@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb, addExpenses, undoLast, listExpenses, hasBatch, listRecent, getMeta, setMeta } from '../src/db.ts';
+import { openDb, addExpenses, undoLast, listExpenses, hasBatch, listRecent, findExpenses, updateExpenseAmount, deleteExpenseById, getMeta, setMeta } from '../src/db.ts';
 
 const USER = 42;
 
@@ -52,4 +52,21 @@ test('hasBatch and listRecent detect duplicate batches and return latest items',
   assert.equal(hasBatch(db, USER, 55), true);
   assert.equal(hasBatch(db, 7, 55), false);
   assert.deepEqual(listRecent(db, USER, 1).map((r) => r.item), ['bakso']);
+});
+
+test('findExpenses, updateExpenseAmount and deleteExpenseById scope to user', () => {
+  const db = openDb(':memory:');
+  addExpenses(db, USER, 1, [
+    { item: 'Kopi Susu', amount: 25000, category: 'Minuman', date: '2026-12-15' },
+    { item: 'Pemasukan', amount: 100000, category: 'Lainnya', date: '2026-12-15', kind: 'income' },
+  ]);
+  addExpenses(db, 7, 2, [{ item: 'Kopi Lain', amount: 15000, category: 'Minuman', date: '2026-12-15' }]);
+
+  const found = findExpenses(db, USER, 'kopi', 10);
+  assert.equal(found.length, 1);
+  assert.equal(updateExpenseAmount(db, USER, found[0].id, 30000), true);
+  assert.equal(updateExpenseAmount(db, 7, found[0].id, 1), false);
+  assert.equal(findExpenses(db, USER, 'kopi', 10)[0].amount, 30000);
+  assert.equal(deleteExpenseById(db, USER, found[0].id), true);
+  assert.equal(findExpenses(db, USER, 'kopi', 10).length, 0);
 });

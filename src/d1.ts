@@ -7,13 +7,16 @@ export type Store = {
   listExpenses(userId: number, from: string, to: string): Promise<Row[]>;
   hasBatch(userId: number, batch: number): Promise<boolean>;
   listRecent(userId: number, limit: number): Promise<Row[]>;
+  findExpenses(userId: number, query: string, limit: number): Promise<Row[]>;
+  updateExpenseAmount(userId: number, id: number, amount: number): Promise<boolean>;
+  deleteExpenseById(userId: number, id: number): Promise<boolean>;
   getMeta(key: string): Promise<string | null>;
   setMeta(key: string, value: string): Promise<void>;
 };
 
 export type D1StatementLike = {
   bind(...values: unknown[]): D1StatementLike;
-  run(): Promise<unknown>;
+  run(): Promise<{ meta?: { changes?: number } } | unknown>;
   all<T = unknown>(): Promise<{ results: T[] }>;
   first<T = unknown>(): Promise<T | null>;
 };
@@ -29,8 +32,8 @@ export function d1Store(db: D1Like): Store {
       if (expenses.length === 0) return;
       const stmts = expenses.map((e) =>
         db
-          .prepare('INSERT INTO expenses (user_id, batch, item, amount, category, date) VALUES (?, ?, ?, ?, ?, ?)')
-          .bind(userId, batch, e.item, e.amount, e.category, e.date),
+          .prepare('INSERT INTO expenses (user_id, batch, item, amount, category, date, kind) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .bind(userId, batch, e.item, e.amount, e.category, e.date, e.kind ?? 'expense'),
       );
       await db.batch(stmts);
     },
@@ -42,7 +45,7 @@ export function d1Store(db: D1Like): Store {
         .first<{ batch: number }>();
       if (!last) return [];
       const { results } = await db
-        .prepare('DELETE FROM expenses WHERE user_id = ? AND batch = ? RETURNING id, item, amount, category, date')
+        .prepare('DELETE FROM expenses WHERE user_id = ? AND batch = ? RETURNING id, item, amount, category, date, kind')
         .bind(userId, last.batch)
         .all<Row>();
       return results;
@@ -50,7 +53,7 @@ export function d1Store(db: D1Like): Store {
 
     async listExpenses(userId, from, to) {
       const { results } = await db
-        .prepare('SELECT id, item, amount, category, date FROM expenses WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date, id')
+        .prepare('SELECT id, item, amount, category, date, kind FROM expenses WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date, id')
         .bind(userId, from, to)
         .all<Row>();
       return results;
@@ -66,10 +69,35 @@ export function d1Store(db: D1Like): Store {
 
     async listRecent(userId, limit) {
       const { results } = await db
-        .prepare('SELECT id, item, amount, category, date FROM expenses WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT ?')
+        .prepare('SELECT id, item, amount, category, date, kind FROM expenses WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT ?')
         .bind(userId, limit)
         .all<Row>();
       return results;
+    },
+
+    async findExpenses(userId, query, limit) {
+      const like = `%${query.trim()}%`;
+      const { results } = await db
+        .prepare('SELECT id, item, amount, category, date, kind FROM expenses WHERE user_id = ? AND (item LIKE ? OR category LIKE ?) ORDER BY date DESC, id DESC LIMIT ?')
+        .bind(userId, like, like, limit)
+        .all<Row>();
+      return results;
+    },
+
+    async updateExpenseAmount(userId, id, amount) {
+      const { results } = await db
+        .prepare('UPDATE expenses SET amount = ? WHERE user_id = ? AND id = ? RETURNING id')
+        .bind(amount, userId, id)
+        .all<{ id: number }>();
+      return results.length > 0;
+    },
+
+    async deleteExpenseById(userId, id) {
+      const { results } = await db
+        .prepare('DELETE FROM expenses WHERE user_id = ? AND id = ? RETURNING id')
+        .bind(userId, id)
+        .all<{ id: number }>();
+      return results.length > 0;
     },
 
     async getMeta(key) {

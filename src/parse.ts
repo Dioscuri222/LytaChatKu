@@ -1,6 +1,7 @@
 export const CATEGORIES = ['Makanan', 'Minuman', 'Transportasi', 'Belanja', 'Tagihan', 'Hiburan', 'Kesehatan', 'Lainnya'] as const;
 export type Category = (typeof CATEGORIES)[number];
-export type Expense = { item: string; amount: number; category: Category; date: string };
+export type EntryKind = 'expense' | 'income';
+export type Expense = { item: string; amount: number; category: Category; date: string; kind?: EntryKind };
 export type DateRange = { from: string; to: string };
 export type AiResult = { intent: 'expense' | 'report' | 'chat'; reply: string; expenses: Expense[]; reportRange?: DateRange; newMemories?: string[] };
 export type Provider = { name: string; run: () => Promise<string> };
@@ -53,7 +54,8 @@ export function normalizeAiResult(raw: unknown, today: string): AiResult | null 
     if (!item || amount === null) return null;
     const category = CATEGORIES.includes(e.category) ? (e.category as Category) : 'Lainnya';
     const date = isIsoDate(e.date) && e.date <= today ? e.date : today;
-    expenses.push({ item, amount, category, date });
+    const kind: EntryKind = e.kind === 'income' ? 'income' : 'expense';
+    expenses.push({ item, amount, category, date, kind });
   }
 
   let intent: AiResult['intent'] = r.intent === 'expense' || r.intent === 'report' ? r.intent : 'chat';
@@ -122,10 +124,16 @@ export function categorizeItem(item: string): Category {
 const AMOUNT_TOKEN = /\d+(?:[.,]\d+)?\s*(?:rb|ribu|k|jt|juta)/i;
 const SKIP_FAST_WORDS = /\b(kemarin|besok|lusa|tadi|minggu|bulan|tahun|dan|sama|plus|atau|berapa|kapan|jangan|bukan|tolong|catat|hapus|report|export|nanti|rencana|aku|saya|gue)\b|budget/i;
 
-/** Zero-token fast parser for clear short 1-3 word entries like "kopi 25rb" or "15k makan siang". */
+/** Zero-token fast parser for clear short 1-3 word entries like "kopi 25rb", "15k makan siang", or "+100rb". */
 export function tryFastExpense(text: string, today: string): Expense | null {
   const trimmed = text.trim();
   if (!trimmed || trimmed.includes('\n') || SKIP_FAST_WORDS.test(trimmed)) return null;
+
+  const plusMatch = trimmed.match(/^\+(\d[\d.,]*(?:\s*(?:rb|ribu|k|jt|juta))?)$/i);
+  if (plusMatch) {
+    const amount = parseAmount(plusMatch[1]);
+    return amount !== null ? { item: 'Pemasukan', amount, category: 'Lainnya', date: today, kind: 'income' } : null;
+  }
 
   const endAmt = trimmed.match(new RegExp(`^([a-zA-Z0-9\\s]{2,40}?)\\s+(${AMOUNT_TOKEN.source})$`, 'i'));
   const startAmt = trimmed.match(new RegExp(`^(${AMOUNT_TOKEN.source})\\s+([a-zA-Z0-9\\s]{2,40})$`, 'i'));

@@ -1,9 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { Expense } from './parse.ts';
+import type { EntryKind, Expense } from './parse.ts';
 
-export type Row = Expense & { id: number };
+export type Row = Omit<Expense, 'kind'> & { id: number; kind?: EntryKind };
 
 export function openDb(path: string): DatabaseSync {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -17,20 +17,26 @@ export function openDb(path: string): DatabaseSync {
       amount INTEGER NOT NULL CHECK (amount > 0),
       category TEXT NOT NULL,
       date TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'expense',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS expenses_user_date ON expenses (user_id, date);
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `);
+  try {
+    db.exec("ALTER TABLE expenses ADD COLUMN kind TEXT NOT NULL DEFAULT 'expense'");
+  } catch {
+    // Column already exists on migrated DBs.
+  }
   return db;
 }
 
 /** `batch` groups the rows from one chat message, so /undo removes all of them together. */
 export function addExpenses(db: DatabaseSync, userId: number, batch: number, expenses: Expense[]): void {
-  const insert = db.prepare('INSERT INTO expenses (user_id, batch, item, amount, category, date) VALUES (?, ?, ?, ?, ?, ?)');
+  const insert = db.prepare('INSERT INTO expenses (user_id, batch, item, amount, category, date, kind) VALUES (?, ?, ?, ?, ?, ?, ?)');
   db.exec('BEGIN');
   try {
-    for (const e of expenses) insert.run(userId, batch, e.item, e.amount, e.category, e.date);
+    for (const e of expenses) insert.run(userId, batch, e.item, e.amount, e.category, e.date, e.kind ?? 'expense');
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -42,13 +48,13 @@ export function undoLast(db: DatabaseSync, userId: number): Row[] {
   const last = db.prepare('SELECT batch FROM expenses WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(userId);
   if (!last) return [];
   return db
-    .prepare('DELETE FROM expenses WHERE user_id = ? AND batch = ? RETURNING id, item, amount, category, date')
+    .prepare('DELETE FROM expenses WHERE user_id = ? AND batch = ? RETURNING id, item, amount, category, date, kind')
     .all(userId, last.batch) as Row[];
 }
 
 export function listExpenses(db: DatabaseSync, userId: number, from: string, to: string): Row[] {
   return db
-    .prepare('SELECT id, item, amount, category, date FROM expenses WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date, id')
+    .prepare('SELECT id, item, amount, category, date, kind FROM expenses WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date, id')
     .all(userId, from, to) as Row[];
 }
 
@@ -58,8 +64,25 @@ export function hasBatch(db: DatabaseSync, userId: number, batch: number): boole
 
 export function listRecent(db: DatabaseSync, userId: number, limit: number): Row[] {
   return db
-    .prepare('SELECT id, item, amount, category, date FROM expenses WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT ?')
+    .prepare('SELECT id, item, amount, category, date, kind FROM expenses WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT ?')
     .all(userId, limit) as Row[];
+}
+
+export function findExpenses(db: DatabaseSync, userId: number, query: string, limit: number): Row[] {
+  const like = `%${query.trim()}%`;
+  return db
+    .prepare('SELECT id, item, amount, category, date, kind FROM expenses WHERE user_id = ? AND (item LIKE ? OR category LIKE ?) ORDER BY date DESC, id DESC LIMIT ?')
+    .all(userId, like, like, limit) as Row[];
+}
+
+export function updateExpenseAmount(db: DatabaseSync, userId: number, id: number, amount: number): boolean {
+  const res = db.prepare('UPDATE expenses SET amount = ? WHERE user_id = ? AND id = ?').run(amount, userId, id);
+  return Number(res.changes ?? 0) > 0;
+}
+
+export function deleteExpenseById(db: DatabaseSync, userId: number, id: number): boolean {
+  const res = db.prepare('DELETE FROM expenses WHERE user_id = ? AND id = ?').run(userId, id);
+  return Number(res.changes ?? 0) > 0;
 }
 
 export function getMeta(db: DatabaseSync, key: string): string | null {
@@ -78,6 +101,9 @@ export function sqliteStore(db: DatabaseSync) {
     listExpenses: async (userId: number, from: string, to: string) => listExpenses(db, userId, from, to),
     hasBatch: async (userId: number, batch: number) => hasBatch(db, userId, batch),
     listRecent: async (userId: number, limit: number) => listRecent(db, userId, limit),
+    findExpenses: async (userId: number, query: string, limit: number) => findExpenses(db, userId, query, limit),
+    updateExpenseAmount: async (userId: number, id: number, amount: number) => updateExpenseAmount(db, userId, id, amount),
+    deleteExpenseById: async (userId: number, id: number) => deleteExpenseById(db, userId, id),
     getMeta: async (key: string) => getMeta(db, key),
     setMeta: async (key: string, value: string) => setMeta(db, key, value),
   };

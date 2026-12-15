@@ -75,6 +75,11 @@ test('normalizeAiResult keeps valid reportRange and ignores invalid ones', () =>
   assert.equal(swapped?.reportRange, undefined);
 });
 
+test('normalizeAiResult extracts up to 3 trimmed newMemories', () => {
+  const r = normalizeAiResult({ intent: 'chat', reply: 'ok', newMemories: ['  Lagi di Jogja  ', '', 'Suka matcha', 'A', 'B'] }, TODAY);
+  assert.deepEqual(r?.newMemories, ['Lagi di Jogja', 'Suka matcha', 'A']);
+});
+
 test('pickFreeModels keeps only :free ids and shuffles them', () => {
   const models = [{ id: 'a/x:free' }, { id: 'b/y' }, { id: 'c/z:free' }, { id: 'd/w:free' }];
   const picked = pickFreeModels(models, 2, () => 0);

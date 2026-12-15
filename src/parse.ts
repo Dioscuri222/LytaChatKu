@@ -2,7 +2,7 @@ export const CATEGORIES = ['Makanan', 'Minuman', 'Transportasi', 'Belanja', 'Tag
 export type Category = (typeof CATEGORIES)[number];
 export type Expense = { item: string; amount: number; category: Category; date: string };
 export type DateRange = { from: string; to: string };
-export type AiResult = { intent: 'expense' | 'report' | 'chat'; reply: string; expenses: Expense[]; reportRange?: DateRange };
+export type AiResult = { intent: 'expense' | 'report' | 'chat'; reply: string; expenses: Expense[]; reportRange?: DateRange; newMemories?: string[] };
 export type Provider = { name: string; run: () => Promise<string> };
 
 const MULTIPLIER: Record<string, number> = { rb: 1e3, ribu: 1e3, k: 1e3, jt: 1e6, juta: 1e6 };
@@ -65,7 +65,17 @@ export function normalizeAiResult(raw: unknown, today: string): AiResult | null 
       ? { from: rr.from, to: rr.to }
       : undefined;
 
-  return { intent, reply, expenses: intent === 'expense' ? expenses : [], ...(reportRange ? { reportRange } : {}) };
+  const newMemories = Array.isArray(r.newMemories)
+    ? r.newMemories.map((m) => str(m, 120)).filter(Boolean).slice(0, 3)
+    : [];
+
+  return {
+    intent,
+    reply,
+    expenses: intent === 'expense' ? expenses : [],
+    ...(reportRange ? { reportRange } : {}),
+    ...(newMemories.length > 0 ? { newMemories } : {}),
+  };
 }
 
 export function pickFreeModels(models: { id: string }[], count: number, random = Math.random): string[] {

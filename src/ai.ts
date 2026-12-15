@@ -35,6 +35,11 @@ const RESPONSE_SCHEMA = {
       },
       required: ['from', 'to'],
     },
+    newMemories: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Fakta singkat baru tentang user (maks 3 per giliran, kosong [] jika tidak ada).',
+    },
   },
   required: ['intent', 'reply', 'expenses'],
 } as const;
@@ -54,16 +59,24 @@ export function buildSystemInstruction(params: {
   weekSummary: string;
   todayItems: string;
   recentItems?: string;
+  memories?: string[];
   history?: ChatTurn[];
 }): string {
   const historyBlock =
     params.history && params.history.length > 0
       ? params.history.map((h) => `${h.role === 'user' ? 'User' : 'Lyta'}: ${h.text}`).join('\n')
       : '(belum ada)';
+  const memoryBlock =
+    params.memories && params.memories.length > 0
+      ? params.memories.map((m) => `- ${m}`).join('\n')
+      : '(belum ada)';
 
   return `${params.personaPrompt.trim()}
 
 Waktu saat ini: ${params.today} ${params.nowTime} WIB
+
+Fakta yang kamu ingat tentang user:
+${memoryBlock}
 
 Pengeluaran hari ini (${params.today}):
 ${params.todayItems}
@@ -82,12 +95,14 @@ Aturan output WAJIB (hanya JSON valid, tanpa markdown fence):
   "intent": "expense" | "report" | "chat",
   "reply": "balasan singkat khas Lyta",
   "expenses": [{ "item": "nama item", "amount": 25000, "category": "${CATEGORIES.join('|')}", "date": "YYYY-MM-DD" }],
-  "reportRange": { "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" }
+  "reportRange": { "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" },
+  "newMemories": ["fakta singkat baru tentang user (maks 120 char)"]
 }
 Panduan:
 - Pilih "expense" jika user mencatat pengeluaran dari teks atau foto struk/mutasi (ekstrak semua item pengeluaran, abaikan pemasukan/+saldo dan baris total/selisih, konversi rb/k/jt ke integer rupiah, tanggal default ${params.today}).
-- Pilih "report" jika user meminta laporan, export CSV, atau grafik/HTML. Sertakan "reportRange" hanya jika user menyebut periode khusus (mis. bulan ini / awal Desember / 1-6 Des); jika mingguan biasa, boleh tanpa "reportRange".
-- Pilih "chat" untuk pertanyaan jam/data/obrolan biasa (expenses: []). Jawab pertanyaan pengeluaran berdasarkan data di atas.`;
+- Pilih "report" jika user meminta laporan, export Google Keep/.txt/.csv, atau grafik/HTML. Sertakan "reportRange" hanya jika user menyebut periode khusus (mis. bulan ini / awal Desember / 1-6 Des); jika mingguan biasa, boleh tanpa "reportRange".
+- Pilih "chat" untuk pertanyaan jam/data/obrolan biasa (expenses: []). Jawab pertanyaan pengeluaran berdasarkan data di atas.
+- Isi "newMemories" jika ada fakta baru yang layak diingat jangka panjang (lokasi, kebiasaan, preferensi, budget, rencana); kalau tidak ada, isi [].`;
 }
 
 let cachedFreeModels: { ids: string[]; fetchedAt: number } | null = null;
@@ -138,6 +153,7 @@ export async function analyzeMessage(params: {
   weekSummary: string;
   todayItems: string;
   recentItems?: string;
+  memories?: string[];
   history?: ChatTurn[];
   image?: ImageInput;
   geminiApiKey?: string;

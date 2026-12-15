@@ -52,8 +52,28 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-export function buildSystemInstruction(params: {
-  personaPrompt: string;
+/** 100% static prefix so Gemini implicit caching can reuse it across turns. */
+export function buildStaticSystemInstruction(personaPrompt: string): string {
+  return `${personaPrompt.trim()}
+
+Aturan output WAJIB (hanya JSON valid, tanpa markdown fence):
+{
+  "intent": "expense" | "report" | "chat",
+  "reply": "balasan singkat khas Lyta",
+  "expenses": [{ "item": "nama item", "amount": 25000, "category": "${CATEGORIES.join('|')}", "date": "YYYY-MM-DD" }],
+  "reportRange": { "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" },
+  "newMemories": ["fakta singkat baru tentang user (maks 120 char)"]
+}
+Panduan:
+- Pilih "expense" jika user mencatat pengeluaran dari teks atau foto struk/mutasi (ekstrak semua item pengeluaran, abaikan pemasukan/+saldo dan baris total/selisih, konversi rb/k/jt ke integer rupiah, tanggal default hari ini dari konteks).
+- Pilih "report" jika user meminta laporan, export Google Keep/.txt/.csv, atau grafik/HTML. Sertakan "reportRange" hanya jika user menyebut periode khusus (mis. bulan ini / awal Desember / 1-6 Des); jika mingguan biasa, boleh tanpa "reportRange".
+- Pilih "chat" untuk pertanyaan jam/data/obrolan biasa (expenses: []). Jawab pertanyaan pengeluaran berdasarkan data konteks.
+- Isi "newMemories" jika ada fakta baru yang layak diingat jangka panjang (lokasi, kebiasaan, preferensi, budget, rencana); kalau tidak ada, isi [].`;
+}
+
+/** Dynamic per-turn context placed in the user input after the static system prefix. */
+export function buildDynamicUserInput(params: {
+  userText: string;
   today: string;
   nowTime: string;
   weekSummary: string;
@@ -71,11 +91,9 @@ export function buildSystemInstruction(params: {
       ? params.memories.map((m) => `- ${m}`).join('\n')
       : '(belum ada)';
 
-  return `${params.personaPrompt.trim()}
+  return `Konteks saat ini: ${params.today} ${params.nowTime} WIB
 
-Waktu saat ini: ${params.today} ${params.nowTime} WIB
-
-Fakta yang kamu ingat tentang user:
+Fakta tentang user:
 ${memoryBlock}
 
 Pengeluaran hari ini (${params.today}):
@@ -84,25 +102,14 @@ ${params.todayItems}
 Ringkasan 7 hari terakhir:
 ${params.weekSummary}
 
-Catatan terbaru (lintas tanggal):
+Catatan terbaru (sebelum hari ini):
 ${params.recentItems?.trim() || '(belum ada)'}
 
 Percakapan terakhir:
 ${historyBlock}
 
-Aturan output WAJIB (hanya JSON valid, tanpa markdown fence):
-{
-  "intent": "expense" | "report" | "chat",
-  "reply": "balasan singkat khas Lyta",
-  "expenses": [{ "item": "nama item", "amount": 25000, "category": "${CATEGORIES.join('|')}", "date": "YYYY-MM-DD" }],
-  "reportRange": { "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" },
-  "newMemories": ["fakta singkat baru tentang user (maks 120 char)"]
-}
-Panduan:
-- Pilih "expense" jika user mencatat pengeluaran dari teks atau foto struk/mutasi (ekstrak semua item pengeluaran, abaikan pemasukan/+saldo dan baris total/selisih, konversi rb/k/jt ke integer rupiah, tanggal default ${params.today}).
-- Pilih "report" jika user meminta laporan, export Google Keep/.txt/.csv, atau grafik/HTML. Sertakan "reportRange" hanya jika user menyebut periode khusus (mis. bulan ini / awal Desember / 1-6 Des); jika mingguan biasa, boleh tanpa "reportRange".
-- Pilih "chat" untuk pertanyaan jam/data/obrolan biasa (expenses: []). Jawab pertanyaan pengeluaran berdasarkan data di atas.
-- Isi "newMemories" jika ada fakta baru yang layak diingat jangka panjang (lokasi, kebiasaan, preferensi, budget, rencana); kalau tidak ada, isi [].`;
+Pesan user:
+${params.userText}`;
 }
 
 let cachedFreeModels: { ids: string[]; fetchedAt: number } | null = null;
@@ -123,7 +130,7 @@ async function fetchOpenRouterFreeModels(apiKey: string): Promise<string[]> {
   return pickFreeModels(allFree.map((id) => ({ id })), OPENROUTER_RETRIES);
 }
 
-async function callOpenRouter(apiKey: string, model: string, system: string, userText: string): Promise<string> {
+async function callOpenRouter(apiKey: string, model: string, system: string, userInput: string): Promise<string> {
   const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -133,9 +140,10 @@ async function callOpenRouter(apiKey: string, model: string, system: string, use
     },
     body: JSON.stringify({
       model,
+      max_tokens: 512,
       messages: [
         { role: 'system', content: system },
-        { role: 'user', content: userText },
+        { role: 'user', content: userInput },
       ],
     }),
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -160,17 +168,18 @@ export async function analyzeMessage(params: {
   geminiModel?: string;
   openrouterApiKey?: string;
 }): Promise<AiResult | null> {
-  const system = buildSystemInstruction(params);
+  const system = buildStaticSystemInstruction(params.personaPrompt);
+  const dynamicText = buildDynamicUserInput(params);
   const model = params.geminiModel?.trim() || DEFAULT_GEMINI_MODEL;
 
   if (params.geminiApiKey) {
     const ai = new GoogleGenAI({ apiKey: params.geminiApiKey });
     const input = params.image
       ? [
-          { type: 'text' as const, text: params.userText },
+          { type: 'text' as const, text: dynamicText },
           { type: 'image' as const, data: params.image.dataBase64, mime_type: params.image.mimeType },
         ]
-      : params.userText;
+      : dynamicText;
 
     const primary = await firstValid(
       [
@@ -182,6 +191,7 @@ export async function analyzeMessage(params: {
               input,
               system_instruction: system,
               store: false,
+              generation_config: { max_output_tokens: 512 },
               response_format: {
                 type: 'text',
                 mime_type: 'application/json',
@@ -204,7 +214,7 @@ export async function analyzeMessage(params: {
     const freeModels = await fetchOpenRouterFreeModels(params.openrouterApiKey);
     const fallbacks: Provider[] = freeModels.map((freeModel) => ({
       name: `openrouter:${freeModel}`,
-      run: () => callOpenRouter(params.openrouterApiKey!, freeModel, system, params.userText),
+      run: () => callOpenRouter(params.openrouterApiKey!, freeModel, system, dynamicText),
     }));
     return firstValid(fallbacks, params.today);
   } catch (err) {

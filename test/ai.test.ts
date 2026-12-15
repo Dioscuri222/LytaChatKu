@@ -1,13 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildSystemInstruction, toBase64 } from '../src/ai.ts';
+import { buildStaticSystemInstruction, buildDynamicUserInput, toBase64 } from '../src/ai.ts';
 import { loadPersonaPrompt } from '../src/parse.ts';
 
-test('buildSystemInstruction embeds Lyta persona, WIB clock, today items, recent items and history', () => {
+test('buildStaticSystemInstruction stays 100% static for Gemini implicit caching', () => {
   const persona = loadPersonaPrompt(readFileSync(new URL('../PERSONA.md', import.meta.url), 'utf8'));
-  const prompt = buildSystemInstruction({
-    personaPrompt: persona,
+  const sys = buildStaticSystemInstruction(persona);
+  assert.match(sys, /Sakurai Mika/);
+  assert.match(sys, /"newMemories"/);
+  assert.ok(!sys.includes('2026-12-15'));
+  assert.ok(!sys.includes('WIB'));
+});
+
+test('buildDynamicUserInput embeds WIB clock, memories, today items, recent items and history', () => {
+  const input = buildDynamicUserInput({
+    userText: 'jam berapa?',
     today: '2026-12-15',
     nowTime: '18:33',
     weekSummary: 'Total: Rp50.000 (2 catatan)',
@@ -16,14 +24,12 @@ test('buildSystemInstruction embeds Lyta persona, WIB clock, today items, recent
     memories: ['Fasya lagi di Jogja'],
     history: [{ role: 'user', text: 'Catat 1-6 Des' }, { role: 'assistant', text: 'Sudah aku catat.' }],
   });
-  assert.match(prompt, /Sakurai Mika/);
-  assert.match(prompt, /2026-12-15 18:33 WIB/);
-  assert.match(prompt, /kopi Rp25\.000/);
-  assert.match(prompt, /2026-12-06: Makan Siang/);
-  assert.match(prompt, /Fasya lagi di Jogja/);
-  assert.match(prompt, /User: Catat 1-6 Des/);
-  assert.match(prompt, /"reportRange"/);
-  assert.match(prompt, /"newMemories"/);
+  assert.match(input, /2026-12-15 18:33 WIB/);
+  assert.match(input, /kopi Rp25\.000/);
+  assert.match(input, /2026-12-06: Makan Siang/);
+  assert.match(input, /Fasya lagi di Jogja/);
+  assert.match(input, /User: Catat 1-6 Des/);
+  assert.match(input, /Pesan user:\njam berapa\?/);
 });
 
 test('toBase64 encodes bytes identically in Node and Workers', () => {

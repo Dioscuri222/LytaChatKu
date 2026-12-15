@@ -1,11 +1,14 @@
 import { Bot, InputFile } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
-import { analyzeMessage } from './ai.ts';
+import { analyzeMessage, toBase64, type ChatTurn, type ImageInput } from './ai.ts';
 import type { Store } from './d1.ts';
+import type { DateRange } from './parse.ts';
 import { defaultNote, rupiah, summarize, toCsv, toHtml, todayText, weekText } from './report.ts';
-import { addDays, wibDate } from './time.ts';
+import { addDays, wibDate, wibTime } from './time.ts';
 
 const encoder = new TextEncoder();
+const MAX_HISTORY_TURNS = 6;
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
 export type BotConfig = {
   token: string;
@@ -16,6 +19,9 @@ export type BotConfig = {
   geminiModel?: string;
   openrouterApiKey?: string;
   botInfo?: UserFromGetMe;
+  analyze?: typeof analyzeMessage;
+  now?: () => Date;
+  fetchFile?: (fileId: string, getFilePath: () => Promise<string | undefined>) => Promise<ImageInput | null>;
 };
 
 export function parseAllowedUserId(raw: string | undefined): number {
@@ -26,26 +32,66 @@ export function parseAllowedUserId(raw: string | undefined): number {
   return n;
 }
 
+function parseDaysArg(arg: string | undefined): number {
+  const n = Number(arg?.trim());
+  return Number.isInteger(n) && n >= 1 && n <= 90 ? n : 7;
+}
+
 export async function sendWeeklyBundle(
   sendText: (text: string) => Promise<unknown>,
   sendDoc: (file: InputFile, caption?: string) => Promise<unknown>,
   store: Store,
   userId: number,
-  today: string,
+  range: DateRange,
   lytaNote?: string,
 ): Promise<void> {
-  const from = addDays(today, -6);
-  const rows = await store.listExpenses(userId, from, today);
-  const summary = summarize(rows, from, today);
+  const rows = await store.listExpenses(userId, range.from, range.to);
+  const summary = summarize(rows, range.from, range.to);
   const note = lytaNote?.trim() || defaultNote(summary);
 
   await sendText(`${note}\n\n${weekText(summary)}`);
-  await sendDoc(new InputFile(encoder.encode(toCsv(rows)), `mychat-report-${today}.csv`), 'Data mentah (.csv)');
-  await sendDoc(new InputFile(encoder.encode(toHtml(summary, rows, note)), `mychat-report-${today}.html`), 'Laporan visual (.html)');
+  await sendDoc(new InputFile(encoder.encode(toCsv(rows)), `mychat-report-${range.to}.csv`), 'Data mentah (.csv)');
+  await sendDoc(new InputFile(encoder.encode(toHtml(summary, rows, note)), `mychat-report-${range.to}.html`), 'Laporan visual (.html)');
+}
+
+async function loadHistory(store: Store, userId: number): Promise<ChatTurn[]> {
+  try {
+    const raw = await store.getMeta(`history_${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(-MAX_HISTORY_TURNS) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveHistory(store: Store, userId: number, prev: ChatTurn[], userText: string, reply: string): Promise<void> {
+  const next = [...prev, { role: 'user' as const, text: userText.slice(0, 300) }, { role: 'assistant' as const, text: reply.slice(0, 300) }];
+  await store.setMeta(`history_${userId}`, JSON.stringify(next.slice(-MAX_HISTORY_TURNS)));
+}
+
+function mimeFromPath(path: string): string {
+  const lower = path.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
 }
 
 export function createBot(cfg: BotConfig): Bot {
   const bot = new Bot(cfg.token, cfg.botInfo ? { botInfo: cfg.botInfo } : undefined);
+  const analyze = cfg.analyze ?? analyzeMessage;
+  const getNow = cfg.now ?? (() => new Date());
+
+  const defaultFetchFile = async (_fileId: string, getFilePath: () => Promise<string | undefined>): Promise<ImageInput | null> => {
+    const filePath = await getFilePath();
+    if (!filePath) return null;
+    const res = await fetch(`https://api.telegram.org/file/bot${cfg.token}/${filePath}`, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > MAX_PHOTO_BYTES) return null;
+    return { dataBase64: toBase64(new Uint8Array(buf)), mimeType: mimeFromPath(filePath) };
+  };
+  const fetchImage = cfg.fetchFile ?? defaultFetchFile;
 
   bot.use(async (ctx, next) => {
     if (ctx.from?.id !== cfg.allowedUserId) return;
@@ -54,31 +100,34 @@ export function createBot(cfg: BotConfig): Bot {
 
   bot.command('start', (ctx) =>
     ctx.reply(
-      'Aku Lyta. Kirim saja pengeluaranmu kayak chat biasa (misal: "kopi 25rb parkir 5rb"), nanti aku catat.\n\nPerintah cepat:\n/today - pengeluaran hari ini\n/report - ringkasan 7 hari\n/export - kirim ringkasan + .csv + .html\n/undo - hapus catatan terakhir',
+      'Aku Lyta. Kirim saja pengeluaranmu kayak chat biasa (misal: "kopi 25rb parkir 5rb") atau foto struk, nanti aku catat.\n\nPerintah cepat:\n/today - pengeluaran hari ini\n/report [hari] - ringkasan (default 7 hari)\n/export [hari] - kirim ringkasan + .csv + .html\n/undo - hapus catatan terakhir',
     ),
   );
 
   bot.command('today', async (ctx) => {
-    const today = wibDate(new Date());
+    const today = wibDate(getNow());
     const rows = await cfg.store.listExpenses(cfg.allowedUserId, today, today);
     return ctx.reply(todayText(rows, today));
   });
 
   bot.command('report', async (ctx) => {
-    const today = wibDate(new Date());
-    const from = addDays(today, -6);
+    const today = wibDate(getNow());
+    const days = parseDaysArg(ctx.match);
+    const from = addDays(today, -(days - 1));
     const rows = await cfg.store.listExpenses(cfg.allowedUserId, from, today);
     return ctx.reply(weekText(summarize(rows, from, today)));
   });
 
   bot.command('export', async (ctx) => {
-    const today = wibDate(new Date());
+    const today = wibDate(getNow());
+    const days = parseDaysArg(ctx.match);
+    const from = addDays(today, -(days - 1));
     await sendWeeklyBundle(
       (t) => ctx.reply(t),
       (f, c) => ctx.replyWithDocument(f, c ? { caption: c } : undefined),
       cfg.store,
       cfg.allowedUserId,
-      today,
+      { from, to: today },
     );
   });
 
@@ -89,48 +138,103 @@ export function createBot(cfg: BotConfig): Bot {
     return ctx.reply(`Sudah aku hapus:\n${lines.join('\n')}`);
   });
 
-  bot.on('message:text', async (ctx) => {
-    const text = ctx.message.text.trim();
-    if (!text || text.startsWith('/')) return;
+  async function processAiTurn(
+    ctx: { message: { message_id: number }; reply: (t: string) => Promise<unknown>; replyWithDocument: (f: InputFile, o?: { caption?: string }) => Promise<unknown> },
+    userText: string,
+    image?: ImageInput,
+  ): Promise<void> {
+    const msgId = ctx.message.message_id;
+    const seenKey = `seen_msg_${cfg.allowedUserId}_${msgId}`;
+    if ((await cfg.store.getMeta(seenKey)) === '1' || (await cfg.store.hasBatch(cfg.allowedUserId, msgId))) {
+      return;
+    }
+    await cfg.store.setMeta(seenKey, '1');
 
-    const today = wibDate(new Date());
+    const now = getNow();
+    const today = wibDate(now);
+    const nowTime = wibTime(now);
     const from = addDays(today, -6);
-    const weekRows = await cfg.store.listExpenses(cfg.allowedUserId, from, today);
-    const weekSummary = weekText(summarize(weekRows, from, today));
 
-    const result = await analyzeMessage({
+    const [weekRows, todayRows, recentRows, history] = await Promise.all([
+      cfg.store.listExpenses(cfg.allowedUserId, from, today),
+      cfg.store.listExpenses(cfg.allowedUserId, today, today),
+      cfg.store.listRecent(cfg.allowedUserId, 10),
+      loadHistory(cfg.store, cfg.allowedUserId),
+    ]);
+
+    const weekSummary = weekText(summarize(weekRows, from, today));
+    const todayItems = todayText(todayRows, today);
+    const recentItems = recentRows.map((r) => `- ${r.date}: ${r.item} ${rupiah(r.amount)} (${r.category})`).join('\n');
+
+    const result = await analyze({
       personaPrompt: cfg.personaPrompt,
-      userText: text,
+      userText,
       today,
+      nowTime,
       weekSummary,
+      todayItems,
+      recentItems,
+      history,
+      image,
       geminiApiKey: cfg.geminiApiKey,
       geminiModel: cfg.geminiModel,
       openrouterApiKey: cfg.openrouterApiKey,
     });
 
     if (!result) {
-      return ctx.reply('Lagi susah nyambung ke layanan catatan sekarang. Coba kirim ulang sebentar lagi, atau pakai /today dan /report dulu.');
+      await ctx.reply(
+        image
+          ? 'Foto belum bisa kubaca sekarang (Gemini lagi limit atau gambar kurang jelas). Kirim teks saja dulu ya.'
+          : 'Lagi susah nyambung ke layanan catatan sekarang. Coba kirim ulang sebentar lagi, atau pakai /today dan /report dulu.',
+      );
+      return;
     }
 
+    await saveHistory(cfg.store, cfg.allowedUserId, history, userText, result.reply);
+
     if (result.intent === 'expense' && result.expenses.length > 0) {
-      await cfg.store.addExpenses(cfg.allowedUserId, ctx.message.message_id, result.expenses);
+      await cfg.store.addExpenses(cfg.allowedUserId, msgId, result.expenses);
       const saved = result.expenses.map((e) => `- ${e.item} ${rupiah(e.amount)} (${e.category}, ${e.date})`).join('\n');
-      return ctx.reply(`${result.reply}\n\nTercatat:\n${saved}`);
+      await ctx.reply(`${result.reply}\n\nTercatat:\n${saved}`);
+      return;
     }
 
     if (result.intent === 'report') {
+      const range = result.reportRange ?? { from, to: today };
       await sendWeeklyBundle(
         (t) => ctx.reply(t),
         (f, c) => ctx.replyWithDocument(f, c ? { caption: c } : undefined),
         cfg.store,
         cfg.allowedUserId,
-        today,
+        range,
         result.reply,
       );
       return;
     }
 
-    return ctx.reply(result.reply);
+    await ctx.reply(result.reply);
+  }
+
+  bot.on('message:text', async (ctx) => {
+    const text = ctx.message.text.trim();
+    if (!text || text.startsWith('/')) return;
+    await processAiTurn(ctx, text);
+  });
+
+  bot.on('message:photo', async (ctx) => {
+    const largest = ctx.message.photo.at(-1);
+    if (!largest) return;
+    if (largest.file_size && largest.file_size > MAX_PHOTO_BYTES) {
+      await ctx.reply('Fotonya kebesaran (>5MB). Kompres dulu atau kirim teks saja ya.');
+      return;
+    }
+    const image = await fetchImage(largest.file_id, async () => (await ctx.getFile()).file_path);
+    if (!image) {
+      await ctx.reply('Gagal mengambil foto dari Telegram. Coba kirim ulang atau ketik saja.');
+      return;
+    }
+    const caption = ctx.message.caption?.trim() || 'Catat pengeluaran dari foto struk atau catatan ini.';
+    await processAiTurn(ctx, caption, image);
   });
 
   bot.catch((err) => {

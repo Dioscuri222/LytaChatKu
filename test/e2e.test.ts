@@ -1,0 +1,172 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Update, UserFromGetMe } from 'grammy/types';
+import { openDb, sqliteStore } from '../src/db.ts';
+import { createBot } from '../src/handlers.ts';
+import worker from '../src/worker.ts';
+
+const BOT_INFO: UserFromGetMe = {
+  id: 999,
+  is_bot: true,
+  first_name: 'Lyta',
+  username: 'Lyta_ku_bot',
+  can_join_groups: false,
+  can_read_all_group_messages: false,
+  supports_inline_queries: false,
+  can_connect_to_business: false,
+  has_main_web_app: false,
+};
+
+const USER_ID = 42;
+const FIXED_NOW = new Date('2026-12-15T11:33:00Z'); // 18:33 WIB
+
+function textUpdate(updateId: number, messageId: number, text: string, userId = USER_ID): Update {
+  const cmdLen = text.startsWith('/') ? text.split(' ')[0].length : 0;
+  return {
+    update_id: updateId,
+    message: {
+      message_id: messageId,
+      date: Math.floor(FIXED_NOW.getTime() / 1000),
+      chat: { id: userId, type: 'private', first_name: 'Fasya' },
+      from: { id: userId, is_bot: false, first_name: 'Fasya' },
+      text,
+      ...(cmdLen > 0 ? { entities: [{ type: 'bot_command', offset: 0, length: cmdLen }] } : {}),
+    },
+  };
+}
+
+function photoUpdate(updateId: number, messageId: number, caption?: string): Update {
+  return {
+    update_id: updateId,
+    message: {
+      message_id: messageId,
+      date: Math.floor(FIXED_NOW.getTime() / 1000),
+      chat: { id: USER_ID, type: 'private', first_name: 'Fasya' },
+      from: { id: USER_ID, is_bot: false, first_name: 'Fasya' },
+      photo: [{ file_id: 'small', file_unique_id: 's1', width: 100, height: 100 }, { file_id: 'big', file_unique_id: 'b1', width: 800, height: 600, file_size: 12000 }],
+      ...(caption ? { caption } : {}),
+    },
+  };
+}
+
+function harness() {
+  const store = sqliteStore(openDb(':memory:'));
+  const sent: { method: string; text?: string; filename?: string; content?: string }[] = [];
+  const aiCalls: { userText: string; nowTime: string; todayItems: string; recentItems?: string; historyLen: number; hasImage: boolean }[] = [];
+
+  const bot = createBot({
+    token: '123:test',
+    allowedUserId: USER_ID,
+    personaPrompt: 'Kamu adalah Lyta.',
+    store,
+    botInfo: BOT_INFO,
+    now: () => FIXED_NOW,
+    fetchFile: async () => ({ dataBase64: 'SGVsbG8=', mimeType: 'image/jpeg' }),
+    analyze: async (params) => {
+      aiCalls.push({
+        userText: params.userText,
+        nowTime: params.nowTime,
+        todayItems: params.todayItems,
+        recentItems: params.recentItems,
+        historyLen: params.history?.length ?? 0,
+        hasImage: Boolean(params.image),
+      });
+      if (params.image) {
+        return { intent: 'expense', reply: 'Struknya terbaca.', expenses: [{ item: 'Indomaret roti', amount: 18000, category: 'Makanan', date: params.today }] };
+      }
+      if (params.userText.includes('25k')) {
+        return { intent: 'expense', reply: 'You Holy Big Fat Ass, aku catat ya.', expenses: [{ item: 'Makan malam', amount: 25000, category: 'Makanan', date: params.today }] };
+      }
+      if (params.userText.includes('export')) {
+        return { intent: 'report', reply: 'Nih laporan Desember.', expenses: [], reportRange: { from: '2026-12-01', to: '2026-12-15' } };
+      }
+      return { intent: 'chat', reply: `Sekarang ${params.nowTime} WIB.`, expenses: [] };
+    },
+  });
+
+  bot.api.config.use(async (_prev, method, payload) => {
+    const p = payload as Record<string, unknown>;
+    if (method === 'sendMessage') sent.push({ method, text: String(p.text ?? '') });
+    if (method === 'sendDocument') {
+      const doc = p.document as { filename?: string; toRaw?: () => Promise<Uint8Array> | Uint8Array };
+      const raw = doc?.toRaw ? await doc.toRaw() : undefined;
+      const bytes = raw instanceof Uint8Array ? raw : undefined;
+      sent.push({ method, filename: doc?.filename, content: bytes ? new TextDecoder().decode(bytes) : '' });
+    }
+    return { ok: true, result: { message_id: sent.length } } as never;
+  });
+
+  return { bot, store, sent, aiCalls };
+}
+
+test('E2E: deduplicates Telegram webhook retries so expense is saved and replied once', async () => {
+  const { bot, store, sent, aiCalls } = harness();
+  await bot.handleUpdate(textUpdate(1, 500, 'Aku makan malem nanti budgetnya 25k'));
+  await bot.handleUpdate(textUpdate(2, 500, 'Aku makan malem nanti budgetnya 25k')); // duplicate retry
+
+  assert.equal(aiCalls.length, 1);
+  assert.equal(sent.length, 1);
+  const rows = await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15');
+  assert.equal(rows.length, 1);
+});
+
+test('E2E: ignores unauthorized Telegram users completely', async () => {
+  const { bot, sent, aiCalls } = harness();
+  await bot.handleUpdate(textUpdate(1, 501, 'kopi 25rb', 99999));
+  assert.equal(aiCalls.length, 0);
+  assert.equal(sent.length, 0);
+});
+
+test('E2E: passes WIB clock, today items, recent items, history and exports custom range', async () => {
+  const { bot, store, sent, aiCalls } = harness();
+  await store.addExpenses(USER_ID, 10, [{ item: 'Makan Siang', amount: 15000, category: 'Makanan', date: '2026-12-06' }]);
+  await bot.handleUpdate(textUpdate(1, 502, 'makan malem 25k'));
+  await bot.handleUpdate(textUpdate(2, 503, 'jam berapa sekarang?'));
+  await bot.handleUpdate(textUpdate(3, 504, 'bisa export bulan ini ke html?'));
+
+  assert.equal(aiCalls[1].nowTime, '18:33');
+  assert.match(aiCalls[1].todayItems, /Makan malam Rp25\.000/);
+  assert.match(aiCalls[1].recentItems ?? '', /2026-12-06: Makan Siang/);
+  assert.equal(aiCalls[1].historyLen, 2);
+  assert.match(sent[1].text ?? '', /18:33 WIB/);
+
+  const htmlDoc = sent.find((s) => s.filename?.endsWith('.html'));
+  assert.ok(htmlDoc?.content?.includes('Makan Siang'));
+  assert.ok(htmlDoc?.content?.includes('Makan malam'));
+});
+
+test('E2E: /export 30 and /undo work without AI calls', async () => {
+  const { bot, store, sent, aiCalls } = harness();
+  await store.addExpenses(USER_ID, 20, [{ item: 'Token', amount: 52000, category: 'Tagihan', date: '2026-12-02' }]);
+  await bot.handleUpdate(textUpdate(1, 505, '/export 30'));
+  const csvDoc = sent.find((s) => s.filename?.endsWith('.csv'));
+  assert.ok(csvDoc?.content?.includes('Token'));
+
+  await bot.handleUpdate(textUpdate(2, 506, '/undo'));
+  assert.match(sent.at(-1)?.text ?? '', /Token Rp52\.000/);
+  assert.equal(aiCalls.length, 0);
+});
+
+test('E2E: photo OCR processes receipt image into expense', async () => {
+  const { bot, store, sent, aiCalls } = harness();
+  await bot.handleUpdate(photoUpdate(1, 507, 'struk indomaret'));
+  assert.equal(aiCalls[0].hasImage, true);
+  assert.match(sent[0].text ?? '', /Indomaret roti Rp18\.000/);
+  assert.equal((await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15')).length, 1);
+});
+
+test('Worker HTTP: /health returns ok and /webhook rejects missing/wrong secret', async () => {
+  const env = {
+    DB: { prepare: () => ({ bind: () => ({}), run: async () => ({}), all: async () => ({ results: [] }), first: async () => null }), batch: async () => [] } as never,
+    TELEGRAM_BOT_TOKEN: '123:test',
+    ALLOWED_TELEGRAM_USER_ID: String(USER_ID),
+    TELEGRAM_WEBHOOK_SECRET: 'my-secret',
+    LYTA_PERSONA_PROMPT: 'Kamu adalah Lyta.',
+  };
+  const health = await worker.fetch(new Request('https://example.com/health'), env);
+  assert.equal(health.status, 200);
+  assert.equal(await health.text(), 'ok');
+
+  const badSecret = await worker.fetch(new Request('https://example.com/webhook', { method: 'POST', body: '{}' }), env);
+  assert.equal(badSecret.status, 401);
+});

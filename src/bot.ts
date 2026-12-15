@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { openDb, sqliteStore } from './db.ts';
 import { createBot, parseAllowedUserId, sendWeeklyBundle } from './handlers.ts';
 import { loadPersonaPrompt } from './parse.ts';
-import { weeklyDue } from './time.ts';
+import { addDays, weeklyDue } from './time.ts';
 
 export { parseAllowedUserId };
 
@@ -42,7 +42,7 @@ function main(): void {
         (f, c) => bot.api.sendDocument(allowedUserId, f, c ? { caption: c } : undefined),
         store,
         allowedUserId,
-        due,
+        { from: addDays(due, -6), to: due },
       );
       await store.setMeta('weekly_sent', due);
     } catch (err) {

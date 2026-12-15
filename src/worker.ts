@@ -2,7 +2,7 @@ import { webhookCallback } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { d1Store, type D1Like } from './d1.ts';
 import { createBot, parseAllowedUserId, sendWeeklyBundle } from './handlers.ts';
-import { weeklyDue } from './time.ts';
+import { addDays, weeklyDue } from './time.ts';
 
 export type Env = {
   DB: D1Like;
@@ -46,8 +46,11 @@ export default {
     if (request.method === 'POST' && url.pathname === '/webhook') {
       const secret = env.TELEGRAM_WEBHOOK_SECRET?.trim();
       if (!secret) return new Response('webhook secret not configured', { status: 500 });
+      if (request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== secret) {
+        return new Response('unauthorized', { status: 401 });
+      }
       const { bot } = await buildWorkerBot(env);
-      const handle = webhookCallback(bot, 'cloudflare-mod', { secretToken: secret });
+      const handle = webhookCallback(bot, 'cloudflare-mod', { secretToken: secret, timeoutMilliseconds: 25_000 });
       return handle(request);
     }
     return new Response('not found', { status: 404 });
@@ -62,7 +65,7 @@ export default {
       (f, c) => bot.api.sendDocument(allowedUserId, f, c ? { caption: c } : undefined),
       store,
       allowedUserId,
-      due,
+      { from: addDays(due, -6), to: due },
     );
     await store.setMeta('weekly_sent', due);
   },

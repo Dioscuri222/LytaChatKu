@@ -1,0 +1,16 @@
+{
+  "name": "mychat",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "start": "node src/bot.ts",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@google/genai": "^3.9.0",
+    "grammy": "^1.48.0"
+  }
+}

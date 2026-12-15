@@ -2,7 +2,7 @@ import { Bot, InputFile } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { analyzeMessage, toBase64, type ChatTurn, type ImageInput } from './ai.ts';
 import type { Store } from './d1.ts';
-import type { DateRange } from './parse.ts';
+import { tryFastExpense, type DateRange } from './parse.ts';
 import { defaultNote, rupiah, summarize, toHtml, toKeepText, todayText, weekText } from './report.ts';
 import { addDays, wibDate, wibTime } from './time.ts';
 
@@ -174,6 +174,27 @@ export function createBot(cfg: BotConfig): Bot {
     const now = getNow();
     const today = wibDate(now);
     const nowTime = wibTime(now);
+
+    if (!image) {
+      if (/^jam berapa(\s+sekarang)?\??$/i.test(userText)) {
+        const reply = `Sekarang jam ${nowTime} WIB.`;
+        const history = await loadHistory(cfg.store, cfg.allowedUserId);
+        await saveHistory(cfg.store, cfg.allowedUserId, history, userText, reply);
+        await ctx.reply(reply);
+        return;
+      }
+      const fast = tryFastExpense(userText, today);
+      if (fast) {
+        await cfg.store.addExpenses(cfg.allowedUserId, msgId, [fast]);
+        const prefix = fast.category === 'Makanan' ? 'You Holy Big Fat Ass, sudah aku catat.' : 'Oke, sudah aku catat.';
+        const reply = `${prefix}\n\nTercatat:\n- ${fast.item} ${rupiah(fast.amount)} (${fast.category}, ${fast.date})`;
+        const history = await loadHistory(cfg.store, cfg.allowedUserId);
+        await saveHistory(cfg.store, cfg.allowedUserId, history, userText, prefix);
+        await ctx.reply(reply);
+        return;
+      }
+    }
+
     const from = addDays(today, -6);
 
     const [weekRows, todayRows, recentRows, history, memories] = await Promise.all([
@@ -186,7 +207,10 @@ export function createBot(cfg: BotConfig): Bot {
 
     const weekSummary = weekText(summarize(weekRows, from, today));
     const todayItems = todayText(todayRows, today);
-    const recentItems = recentRows.map((r) => `- ${r.date}: ${r.item} ${rupiah(r.amount)} (${r.category})`).join('\n');
+    const recentItems = recentRows
+      .filter((r) => r.date !== today)
+      .map((r) => `- ${r.date}: ${r.item} ${rupiah(r.amount)} (${r.category})`)
+      .join('\n');
 
     const result = await analyze({
       personaPrompt: cfg.personaPrompt,

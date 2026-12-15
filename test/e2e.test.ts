@@ -126,13 +126,14 @@ test('E2E: ignores unauthorized Telegram users completely', async () => {
 test('E2E: passes WIB clock, today items, recent items, history and exports custom range', async () => {
   const { bot, store, sent, aiCalls } = harness();
   await store.addExpenses(USER_ID, 10, [{ item: 'Makan Siang', amount: 15000, category: 'Makanan', date: '2026-12-06' }]);
-  await bot.handleUpdate(textUpdate(1, 502, 'makan malem 25k'));
-  await bot.handleUpdate(textUpdate(2, 503, 'jam berapa sekarang?'));
+  await bot.handleUpdate(textUpdate(1, 502, 'Aku makan malem nanti budgetnya 25k'));
+  await bot.handleUpdate(textUpdate(2, 503, 'gimana pengeluaran hari ini?'));
   await bot.handleUpdate(textUpdate(3, 504, 'bisa export bulan ini ke html?'));
 
   assert.equal(aiCalls[1].nowTime, '18:33');
   assert.match(aiCalls[1].todayItems, /Makan malam Rp25\.000/);
   assert.match(aiCalls[1].recentItems ?? '', /2026-12-06: Makan Siang/);
+  assert.ok(!(aiCalls[1].recentItems ?? '').includes('Makan malam')); // no overlap with todayItems
   assert.deepEqual(aiCalls[1].memories, ['Budget makan malam 25rb']);
   assert.equal(aiCalls[1].historyLen, 2);
   assert.match(sent[1].text ?? '', /18:33 WIB/);
@@ -140,6 +141,17 @@ test('E2E: passes WIB clock, today items, recent items, history and exports cust
   const htmlDoc = sent.find((s) => s.filename?.endsWith('.html'));
   assert.ok(htmlDoc?.content?.includes('Makan Siang'));
   assert.ok(htmlDoc?.content?.includes('Makan malam'));
+});
+
+test('E2E: fast-path handles clock question and obvious 1-item expense with 0 AI calls', async () => {
+  const { bot, store, sent, aiCalls } = harness();
+  await bot.handleUpdate(textUpdate(1, 601, 'jam berapa sekarang?'));
+  assert.match(sent[0].text ?? '', /18:33 WIB/);
+
+  await bot.handleUpdate(textUpdate(2, 602, 'kopi 25rb'));
+  assert.match(sent[1].text ?? '', /kopi Rp25\.000 \(Minuman, 2026-12-15\)/);
+  assert.equal((await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15')).length, 1);
+  assert.equal(aiCalls.length, 0);
 });
 
 test('E2E: /export 30 sends Google Keep .txt and /undo works without AI calls', async () => {

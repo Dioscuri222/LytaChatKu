@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseAmount, extractJson, normalizeAiResult, pickFreeModels, firstValid, loadPersonaPrompt } from '../src/parse.ts';
+import { parseAmount, extractJson, normalizeAiResult, pickFreeModels, firstValid, loadPersonaPrompt, tryFastExpense } from '../src/parse.ts';
 
 test('parseAmount understands Indonesian shorthand', () => {
   assert.equal(parseAmount('25rb'), 25000);
@@ -78,6 +78,13 @@ test('normalizeAiResult keeps valid reportRange and ignores invalid ones', () =>
 test('normalizeAiResult extracts up to 3 trimmed newMemories', () => {
   const r = normalizeAiResult({ intent: 'chat', reply: 'ok', newMemories: ['  Lagi di Jogja  ', '', 'Suka matcha', 'A', 'B'] }, TODAY);
   assert.deepEqual(r?.newMemories, ['Lagi di Jogja', 'Suka matcha', 'A']);
+});
+
+test('tryFastExpense parses single obvious expense without AI and skips complex text', () => {
+  assert.deepEqual(tryFastExpense('kopi 25rb', TODAY), { item: 'kopi', amount: 25000, category: 'Minuman', date: TODAY });
+  assert.deepEqual(tryFastExpense('15k makan siang', TODAY), { item: 'makan siang', amount: 15000, category: 'Makanan', date: TODAY });
+  assert.equal(tryFastExpense('beli kopi 25rb dan parkir 5rb', TODAY), null);
+  assert.equal(tryFastExpense('kemarin kopi 25rb', TODAY), null);
 });
 
 test('pickFreeModels keeps only :free ids and shuffles them', () => {

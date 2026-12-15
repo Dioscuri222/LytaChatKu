@@ -106,3 +106,36 @@ export function loadPersonaPrompt(markdown: string): string {
   if (!m) throw new Error('PERSONA.md: section 5 ```text block not found');
   return m[1].trim();
 }
+
+export function categorizeItem(item: string): Category {
+  const s = item.toLowerCase();
+  if (/kopi|coffee|susu|matcha|ocha|tea|teh|aqua|cola|boba|minum|jus|es /.test(s)) return 'Minuman';
+  if (/makan|nasi|bakso|mie|ayam|pukis|roti|snack|gorengan|soto|sate|lauk|orak/.test(s)) return 'Makanan';
+  if (/bensin|parkir|gojek|grab|ojek|bengkel|servis|cuci motor|tol|kereta|bus/.test(s)) return 'Transportasi';
+  if (/token|listrik|wifi|internet|pulsa|kuota|air|tagihan|paket/.test(s)) return 'Tagihan';
+  if (/sabun|shampo|odol|skincare|baju|celana|beli|belanja|sepatu|sandal|helm/.test(s)) return 'Belanja';
+  if (/obat|vitamin|dokter|klinik|apotek|masker/.test(s)) return 'Kesehatan';
+  if (/nonton|bioskop|game|spotify|netflix/.test(s)) return 'Hiburan';
+  return 'Lainnya';
+}
+
+const AMOUNT_TOKEN = /\d+(?:[.,]\d+)?\s*(?:rb|ribu|k|jt|juta)/i;
+const SKIP_FAST_WORDS = /\b(kemarin|besok|lusa|tadi|minggu|bulan|tahun|dan|sama|plus|atau|berapa|kapan|jangan|bukan|tolong|catat|hapus|report|export|nanti|rencana|aku|saya|gue)\b|budget/i;
+
+/** Zero-token fast parser for clear short 1-3 word entries like "kopi 25rb" or "15k makan siang". */
+export function tryFastExpense(text: string, today: string): Expense | null {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.includes('\n') || SKIP_FAST_WORDS.test(trimmed)) return null;
+
+  const endAmt = trimmed.match(new RegExp(`^([a-zA-Z0-9\\s]{2,40}?)\\s+(${AMOUNT_TOKEN.source})$`, 'i'));
+  const startAmt = trimmed.match(new RegExp(`^(${AMOUNT_TOKEN.source})\\s+([a-zA-Z0-9\\s]{2,40})$`, 'i'));
+  const rawItem = endAmt ? endAmt[1] : startAmt ? startAmt[2] : null;
+  const rawAmt = endAmt ? endAmt[2] : startAmt ? startAmt[1] : null;
+  if (!rawItem || !rawAmt) return null;
+
+  const item = rawItem.trim();
+  if (item.split(/\s+/).length > 3) return null;
+  const amount = parseAmount(rawAmt);
+  if (!item || amount === null) return null;
+  return { item, amount, category: categorizeItem(item), date: today };
+}

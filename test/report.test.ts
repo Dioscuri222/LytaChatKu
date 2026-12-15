@@ -101,3 +101,26 @@ test('toKeepText formats newest day first for Google Keep copy-paste', () => {
   );
   assert.equal(toKeepText([]), 'Belum ada catatan.');
 });
+
+test('toKeepText calculates running balance when income rows are present', () => {
+  const txt = toKeepText([
+    { id: 1, item: 'Pemasukan', amount: 100000, category: 'Lainnya', date: '2026-12-06', kind: 'income' },
+    { id: 2, item: 'Makan Siang', amount: 70000, category: 'Makanan', date: '2026-12-06', kind: 'expense' },
+    { id: 3, item: 'Susu', amount: 40000, category: 'Minuman', date: '2026-12-07', kind: 'expense' },
+  ]);
+  assert.equal(
+    txt,
+    [
+      '7 Desember Senin',
+      '40.000 Susu',
+      '= 40.000 - 30.000',
+      '= -10.000',
+      '',
+      '6 Desember Minggu',
+      '+100.000',
+      '70.000 Makan Siang',
+      '= 70.000 - 100.000',
+      '= 30.000',
+    ].join('\n'),
+  );
+});

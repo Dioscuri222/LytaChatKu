@@ -2,7 +2,7 @@ import { Bot, InputFile } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { analyzeMessage, toBase64, type ChatTurn, type ImageInput } from './ai.ts';
 import type { Store } from './d1.ts';
-import { tryFastExpense, type DateRange } from './parse.ts';
+import { parseAmount, tryFastExpense, type DateRange } from './parse.ts';
 import { defaultNote, rupiah, summarize, toHtml, toKeepText, todayText, weekText } from './report.ts';
 import { addDays, wibDate, wibTime } from './time.ts';
 
@@ -121,9 +121,54 @@ export function createBot(cfg: BotConfig): Bot {
 
   bot.command('start', (ctx) =>
     ctx.reply(
-      'Aku Lyta. Kirim saja pengeluaranmu kayak chat biasa (misal: "kopi 25rb parkir 5rb") atau foto struk, nanti aku catat.\n\nPerintah cepat:\n/today - pengeluaran hari ini\n/report [hari] - ringkasan (default 7 hari)\n/export [hari] - kirim ringkasan + .csv + .html\n/undo - hapus catatan terakhir',
+      'Aku Lyta. Kirim saja pengeluaranmu kayak chat biasa (misal: "kopi 25rb parkir 5rb", "+100rb") atau foto struk, nanti aku catat.\n\nPerintah cepat:\n/today - pengeluaran hari ini\n/report [hari] - ringkasan (default 7 hari)\n/export [hari] - kirim ringkasan + Google Keep (.txt) + .html\n/budget [nominal] - atur batas mingguan (0 = nonaktif)\n/find <kata> - cari transaksi\n/edit <id> <nominal> - ubah nominal\n/del <id> - hapus item tertentu\n/undo - hapus catatan terakhir',
     ),
   );
+
+  bot.command('budget', async (ctx) => {
+    const arg = ctx.match?.trim();
+    const key = `weekly_budget_${cfg.allowedUserId}`;
+    if (!arg) {
+      const cur = Number((await cfg.store.getMeta(key)) ?? '0');
+      return ctx.reply(cur > 0 ? `Budget mingguan saat ini: ${rupiah(cur)}` : 'Budget mingguan belum diatur. Contoh: /budget 350rb');
+    }
+    if (arg === '0' || arg.toLowerCase() === 'off') {
+      await cfg.store.setMeta(key, '0');
+      return ctx.reply('Budget mingguan dinonaktifkan.');
+    }
+    const amt = parseAmount(arg);
+    if (amt === null) return ctx.reply('Format nominal tidak valid. Contoh: /budget 350rb');
+    await cfg.store.setMeta(key, String(amt));
+    return ctx.reply(`Budget mingguan diset ke ${rupiah(amt)}.`);
+  });
+
+  bot.command('find', async (ctx) => {
+    const q = ctx.match?.trim();
+    if (!q) return ctx.reply('Contoh: /find kopi');
+    const found = await cfg.store.findExpenses(cfg.allowedUserId, q, 10);
+    if (found.length === 0) return ctx.reply(`Tidak ada catatan yang cocok dengan "${q}".`);
+    const lines = found.map((r) => `#${r.id} ${r.date} - ${r.kind === 'income' ? '+' : ''}${r.item} ${rupiah(r.amount)} (${r.category})`);
+    return ctx.reply(lines.join('\n'));
+  });
+
+  bot.command('edit', async (ctx) => {
+    const m = ctx.match?.trim().match(/^(\d+)\s+(.+)$/);
+    if (!m) return ctx.reply('Format: /edit <id> <nominal>. Contoh: /edit 12 20rb');
+    const id = Number(m[1]);
+    const amt = parseAmount(m[2]);
+    if (!Number.isSafeInteger(id) || id <= 0 || amt === null) {
+      return ctx.reply('ID atau nominal tidak valid. Contoh: /edit 12 20rb');
+    }
+    const ok = await cfg.store.updateExpenseAmount(cfg.allowedUserId, id, amt);
+    return ctx.reply(ok ? `Catatan #${id} diubah menjadi ${rupiah(amt)}.` : `Catatan #${id} tidak ditemukan.`);
+  });
+
+  bot.command('del', async (ctx) => {
+    const id = Number(ctx.match?.trim());
+    if (!Number.isSafeInteger(id) || id <= 0) return ctx.reply('Format: /del <id>');
+    const ok = await cfg.store.deleteExpenseById(cfg.allowedUserId, id);
+    return ctx.reply(ok ? `Dihapus #${id}.` : `Catatan #${id} tidak ditemukan.`);
+  });
 
   bot.command('today', async (ctx) => {
     const today = wibDate(getNow());
@@ -159,6 +204,17 @@ export function createBot(cfg: BotConfig): Bot {
     return ctx.reply(`Sudah aku hapus:\n${lines.join('\n')}`);
   });
 
+  async function checkBudgetAlert(today: string): Promise<string> {
+    const budget = Number((await cfg.store.getMeta(`weekly_budget_${cfg.allowedUserId}`)) ?? '0');
+    if (!Number.isFinite(budget) || budget <= 0) return '';
+    const rows = await cfg.store.listExpenses(cfg.allowedUserId, addDays(today, -6), today);
+    const total = summarize(rows, addDays(today, -6), today).total;
+    const pct = Math.round((total / budget) * 100);
+    if (total >= budget) return `\n\nPeringatan budget mingguan: ${rupiah(total)} / ${rupiah(budget)} (${pct}%).`;
+    if (total >= budget * 0.8) return `\n\nInfo budget mingguan: ${rupiah(total)} / ${rupiah(budget)} (${pct}%).`;
+    return '';
+  }
+
   async function processAiTurn(
     ctx: { message: { message_id: number }; reply: (t: string) => Promise<unknown>; replyWithDocument: (f: InputFile, o?: { caption?: string }) => Promise<unknown> },
     userText: string,
@@ -186,8 +242,14 @@ export function createBot(cfg: BotConfig): Bot {
       const fast = tryFastExpense(userText, today);
       if (fast) {
         await cfg.store.addExpenses(cfg.allowedUserId, msgId, [fast]);
-        const prefix = fast.category === 'Makanan' ? 'You Holy Big Fat Ass, sudah aku catat.' : 'Oke, sudah aku catat.';
-        const reply = `${prefix}\n\nTercatat:\n- ${fast.item} ${rupiah(fast.amount)} (${fast.category}, ${fast.date})`;
+        const prefix =
+          fast.kind === 'income'
+            ? 'Oke, pemasukan dicatat.'
+            : fast.category === 'Makanan'
+              ? 'You Holy Big Fat Ass, sudah aku catat.'
+              : 'Oke, sudah aku catat.';
+        const alert = fast.kind === 'income' ? '' : await checkBudgetAlert(today);
+        const reply = `${prefix}\n\nTercatat:\n- ${fast.item} ${rupiah(fast.amount)} (${fast.category}, ${fast.date})${alert}`;
         const history = await loadHistory(cfg.store, cfg.allowedUserId);
         await saveHistory(cfg.store, cfg.allowedUserId, history, userText, prefix);
         await ctx.reply(reply);
@@ -244,8 +306,9 @@ export function createBot(cfg: BotConfig): Bot {
 
     if (result.intent === 'expense' && result.expenses.length > 0) {
       await cfg.store.addExpenses(cfg.allowedUserId, msgId, result.expenses);
-      const saved = result.expenses.map((e) => `- ${e.item} ${rupiah(e.amount)} (${e.category}, ${e.date})`).join('\n');
-      await ctx.reply(`${result.reply}\n\nTercatat:\n${saved}`);
+      const saved = result.expenses.map((e) => `- ${e.kind === 'income' ? '+' : ''}${e.item} ${rupiah(e.amount)} (${e.category}, ${e.date})`).join('\n');
+      const alert = result.expenses.some((e) => e.kind !== 'income') ? await checkBudgetAlert(today) : '';
+      await ctx.reply(`${result.reply}\n\nTercatat:\n${saved}${alert}`);
       return;
     }
 

@@ -23,6 +23,7 @@ const RESPONSE_SCHEMA = {
           amount: { type: 'integer' },
           category: { type: 'string', enum: [...CATEGORIES] },
           date: { type: 'string', description: 'YYYY-MM-DD' },
+          kind: { type: 'string', enum: ['expense', 'income'] },
         },
         required: ['item', 'amount', 'category', 'date'],
       },
@@ -60,12 +61,12 @@ Aturan output WAJIB (hanya JSON valid, tanpa markdown fence):
 {
   "intent": "expense" | "report" | "chat",
   "reply": "balasan singkat khas Lyta",
-  "expenses": [{ "item": "nama item", "amount": 25000, "category": "${CATEGORIES.join('|')}", "date": "YYYY-MM-DD" }],
+  "expenses": [{ "item": "nama item", "amount": 25000, "category": "${CATEGORIES.join('|')}", "date": "YYYY-MM-DD", "kind": "expense|income" }],
   "reportRange": { "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" },
   "newMemories": ["fakta singkat baru tentang user (maks 120 char)"]
 }
 Panduan:
-- Pilih "expense" jika user mencatat pengeluaran dari teks atau foto struk/mutasi (ekstrak semua item pengeluaran, abaikan pemasukan/+saldo dan baris total/selisih, konversi rb/k/jt ke integer rupiah, tanggal default hari ini dari konteks).
+- Pilih "expense" jika user mencatat pengeluaran/pemasukan dari teks atau foto struk/mutasi (untuk pemasukan/+saldo set kind: "income", untuk pengeluaran set kind: "expense"; abaikan baris total/selisih, konversi rb/k/jt ke integer rupiah, tanggal default hari ini dari konteks).
 - Pilih "report" jika user meminta laporan, export Google Keep/.txt/.csv, atau grafik/HTML. Sertakan "reportRange" hanya jika user menyebut periode khusus (mis. bulan ini / awal Desember / 1-6 Des); jika mingguan biasa, boleh tanpa "reportRange".
 - Pilih "chat" untuk pertanyaan jam/data/obrolan biasa (expenses: []). Jawab pertanyaan pengeluaran berdasarkan data konteks.
 - Isi "newMemories" jika ada fakta baru yang layak diingat jangka panjang (lokasi, kebiasaan, preferensi, budget, rencana); kalau tidak ada, isi [].`;

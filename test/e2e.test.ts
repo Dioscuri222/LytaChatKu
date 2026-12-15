@@ -174,6 +174,25 @@ test('E2E: photo OCR processes receipt image into expense', async () => {
   assert.equal((await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15')).length, 1);
 });
 
+test('E2E: weekly budget alert, /find, /edit and /del work end-to-end', async () => {
+  const { bot, store, sent } = harness();
+  await bot.handleUpdate(textUpdate(1, 701, '/budget 100rb'));
+  assert.match(sent[0].text ?? '', /Rp100\.000/);
+
+  await bot.handleUpdate(textUpdate(2, 702, 'kopi 85rb'));
+  assert.match(sent[1].text ?? '', /85%/);
+
+  await bot.handleUpdate(textUpdate(3, 703, '/find kopi'));
+  assert.match(sent[2].text ?? '', /#1 .*kopi Rp85\.000/);
+
+  await bot.handleUpdate(textUpdate(4, 704, '/edit 1 30rb'));
+  assert.match(sent[3].text ?? '', /Rp30\.000/);
+
+  await bot.handleUpdate(textUpdate(5, 705, '/del 1'));
+  assert.match(sent[4].text ?? '', /Dihapus #1/);
+  assert.equal((await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15')).length, 0);
+});
+
 test('Worker HTTP: /health returns ok and /webhook rejects missing/wrong secret', async () => {
   const env = {
     DB: { prepare: () => ({ bind: () => ({}), run: async () => ({}), all: async () => ({ results: [] }), first: async () => null }), batch: async () => [] } as never,

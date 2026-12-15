@@ -3,11 +3,12 @@ import type { UserFromGetMe } from 'grammy/types';
 import { analyzeMessage, toBase64, type ChatTurn, type ImageInput } from './ai.ts';
 import type { Store } from './d1.ts';
 import type { DateRange } from './parse.ts';
-import { defaultNote, rupiah, summarize, toCsv, toHtml, todayText, weekText } from './report.ts';
+import { defaultNote, rupiah, summarize, toHtml, toKeepText, todayText, weekText } from './report.ts';
 import { addDays, wibDate, wibTime } from './time.ts';
 
 const encoder = new TextEncoder();
 const MAX_HISTORY_TURNS = 6;
+const MAX_MEMORIES = 40;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
 export type BotConfig = {
@@ -50,8 +51,28 @@ export async function sendWeeklyBundle(
   const note = lytaNote?.trim() || defaultNote(summary);
 
   await sendText(`${note}\n\n${weekText(summary)}`);
-  await sendDoc(new InputFile(encoder.encode(toCsv(rows)), `mychat-report-${range.to}.csv`), 'Data mentah (.csv)');
+  await sendDoc(new InputFile(encoder.encode(toKeepText(rows)), `mychat-keep-${range.to}.txt`), 'Catatan siap copy-paste ke Google Keep (.txt)');
   await sendDoc(new InputFile(encoder.encode(toHtml(summary, rows, note)), `mychat-report-${range.to}.html`), 'Laporan visual (.html)');
+}
+
+async function loadStringList(store: Store, key: string, max: number): Promise<string[]> {
+  try {
+    const raw = await store.getMeta(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string').slice(-max) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveMemories(store: Store, userId: number, prev: string[], incoming: string[]): Promise<void> {
+  if (incoming.length === 0) return;
+  const merged = [...prev];
+  for (const fact of incoming) {
+    if (!merged.some((m) => m.toLowerCase() === fact.toLowerCase())) merged.push(fact);
+  }
+  await store.setMeta(`memories_${userId}`, JSON.stringify(merged.slice(-MAX_MEMORIES)));
 }
 
 async function loadHistory(store: Store, userId: number): Promise<ChatTurn[]> {
@@ -155,11 +176,12 @@ export function createBot(cfg: BotConfig): Bot {
     const nowTime = wibTime(now);
     const from = addDays(today, -6);
 
-    const [weekRows, todayRows, recentRows, history] = await Promise.all([
+    const [weekRows, todayRows, recentRows, history, memories] = await Promise.all([
       cfg.store.listExpenses(cfg.allowedUserId, from, today),
       cfg.store.listExpenses(cfg.allowedUserId, today, today),
       cfg.store.listRecent(cfg.allowedUserId, 10),
       loadHistory(cfg.store, cfg.allowedUserId),
+      loadStringList(cfg.store, `memories_${cfg.allowedUserId}`, MAX_MEMORIES),
     ]);
 
     const weekSummary = weekText(summarize(weekRows, from, today));
@@ -174,6 +196,7 @@ export function createBot(cfg: BotConfig): Bot {
       weekSummary,
       todayItems,
       recentItems,
+      memories,
       history,
       image,
       geminiApiKey: cfg.geminiApiKey,
@@ -190,7 +213,10 @@ export function createBot(cfg: BotConfig): Bot {
       return;
     }
 
-    await saveHistory(cfg.store, cfg.allowedUserId, history, userText, result.reply);
+    await Promise.all([
+      saveHistory(cfg.store, cfg.allowedUserId, history, userText, result.reply),
+      saveMemories(cfg.store, cfg.allowedUserId, memories, result.newMemories ?? []),
+    ]);
 
     if (result.intent === 'expense' && result.expenses.length > 0) {
       await cfg.store.addExpenses(cfg.allowedUserId, msgId, result.expenses);

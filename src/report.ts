@@ -104,6 +104,44 @@ export function toCsv(rows: Row[]): string {
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
 
+const keepDateFmt = new Intl.DateTimeFormat('id-ID', {
+  day: 'numeric',
+  month: 'long',
+  weekday: 'long',
+  timeZone: 'UTC',
+});
+
+function keepDateHeader(date: string): string {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return date;
+  const parts = keepDateFmt.formatToParts(parsed);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  return `${get('day')} ${get('month')} ${get('weekday')}`.trim();
+}
+
+/** Formats expenses newest-day-first so it can be pasted straight into Google Keep. */
+export function toKeepText(rows: Row[]): string {
+  if (rows.length === 0) return 'Belum ada catatan.';
+  const byDate = new Map<string, Row[]>();
+  for (const r of rows) {
+    const list = byDate.get(r.date) ?? [];
+    list.push(r);
+    byDate.set(r.date, list);
+  }
+  const dates = [...byDate.keys()].sort((a, b) => b.localeCompare(a));
+  return dates
+    .map((date) => {
+      const items = byDate.get(date)!;
+      const total = items.reduce((s, r) => s + r.amount, 0);
+      return [
+        keepDateHeader(date),
+        ...items.map((r) => `${Math.round(r.amount).toLocaleString('id-ID')} ${r.item}`),
+        `= ${Math.round(total).toLocaleString('id-ID')}`,
+      ].join('\n');
+    })
+    .join('\n\n');
+}
+
 export function toHtml(summary: Summary, rows: Row[], note: string): string {
   const hasRows = summary.count > 0 && rows.length > 0;
   const topCategory = summary.byCategory[0]?.category;

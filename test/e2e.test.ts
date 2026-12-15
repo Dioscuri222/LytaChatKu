@@ -52,7 +52,7 @@ function photoUpdate(updateId: number, messageId: number, caption?: string): Upd
 function harness() {
   const store = sqliteStore(openDb(':memory:'));
   const sent: { method: string; text?: string; filename?: string; content?: string }[] = [];
-  const aiCalls: { userText: string; nowTime: string; todayItems: string; recentItems?: string; historyLen: number; hasImage: boolean }[] = [];
+  const aiCalls: { userText: string; nowTime: string; todayItems: string; recentItems?: string; memories?: string[]; historyLen: number; hasImage: boolean }[] = [];
 
   const bot = createBot({
     token: '123:test',
@@ -68,6 +68,7 @@ function harness() {
         nowTime: params.nowTime,
         todayItems: params.todayItems,
         recentItems: params.recentItems,
+        memories: params.memories,
         historyLen: params.history?.length ?? 0,
         hasImage: Boolean(params.image),
       });
@@ -75,7 +76,12 @@ function harness() {
         return { intent: 'expense', reply: 'Struknya terbaca.', expenses: [{ item: 'Indomaret roti', amount: 18000, category: 'Makanan', date: params.today }] };
       }
       if (params.userText.includes('25k')) {
-        return { intent: 'expense', reply: 'You Holy Big Fat Ass, aku catat ya.', expenses: [{ item: 'Makan malam', amount: 25000, category: 'Makanan', date: params.today }] };
+        return {
+          intent: 'expense',
+          reply: 'You Holy Big Fat Ass, aku catat ya.',
+          expenses: [{ item: 'Makan malam', amount: 25000, category: 'Makanan', date: params.today }],
+          newMemories: ['Budget makan malam 25rb'],
+        };
       }
       if (params.userText.includes('export')) {
         return { intent: 'report', reply: 'Nih laporan Desember.', expenses: [], reportRange: { from: '2026-12-01', to: '2026-12-15' } };
@@ -127,6 +133,7 @@ test('E2E: passes WIB clock, today items, recent items, history and exports cust
   assert.equal(aiCalls[1].nowTime, '18:33');
   assert.match(aiCalls[1].todayItems, /Makan malam Rp25\.000/);
   assert.match(aiCalls[1].recentItems ?? '', /2026-12-06: Makan Siang/);
+  assert.deepEqual(aiCalls[1].memories, ['Budget makan malam 25rb']);
   assert.equal(aiCalls[1].historyLen, 2);
   assert.match(sent[1].text ?? '', /18:33 WIB/);
 
@@ -135,12 +142,12 @@ test('E2E: passes WIB clock, today items, recent items, history and exports cust
   assert.ok(htmlDoc?.content?.includes('Makan malam'));
 });
 
-test('E2E: /export 30 and /undo work without AI calls', async () => {
+test('E2E: /export 30 sends Google Keep .txt and /undo works without AI calls', async () => {
   const { bot, store, sent, aiCalls } = harness();
   await store.addExpenses(USER_ID, 20, [{ item: 'Token', amount: 52000, category: 'Tagihan', date: '2026-12-02' }]);
   await bot.handleUpdate(textUpdate(1, 505, '/export 30'));
-  const csvDoc = sent.find((s) => s.filename?.endsWith('.csv'));
-  assert.ok(csvDoc?.content?.includes('Token'));
+  const txtDoc = sent.find((s) => s.filename?.endsWith('.txt'));
+  assert.ok(txtDoc?.content?.includes('2 Desember Rabu\n52.000 Token\n= 52.000'));
 
   await bot.handleUpdate(textUpdate(2, 506, '/undo'));
   assert.match(sent.at(-1)?.text ?? '', /Token Rp52\.000/);

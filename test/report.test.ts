@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rupiah, summarize, weekText, todayText, toCsv, toHtml, defaultNote } from '../src/report.ts';
+import { rupiah, summarize, weekText, todayText, toCsv, toKeepText, toHtml, defaultNote } from '../src/report.ts';
 import type { Row } from '../src/db.ts';
 
 const rows: Row[] = [
@@ -76,4 +76,28 @@ test('toHtml empty state names the cause and the next action', () => {
 test('defaultNote talks about the top category, in Lyta voice', () => {
   assert.match(defaultNote(summarize(rows, FROM, TO)), /Makanan/);
   assert.match(defaultNote(summarize([], FROM, TO)), /lupa nyatet/);
+});
+
+test('toKeepText formats newest day first for Google Keep copy-paste', () => {
+  const txt = toKeepText([
+    { id: 1, item: 'Makan Siang', amount: 17000, category: 'Makanan', date: '2026-12-10' },
+    { id: 2, item: 'Lemon Tea', amount: 5000, category: 'Minuman', date: '2026-12-10' },
+    { id: 3, item: 'Susu', amount: 10000, category: 'Minuman', date: '2026-12-11' },
+    { id: 4, item: 'Makan Malem', amount: 13000, category: 'Makanan', date: '2026-12-11' },
+  ]);
+  assert.equal(
+    txt,
+    [
+      '11 Desember Jumat',
+      '10.000 Susu',
+      '13.000 Makan Malem',
+      '= 23.000',
+      '',
+      '10 Desember Kamis',
+      '17.000 Makan Siang',
+      '5.000 Lemon Tea',
+      '= 22.000',
+    ].join('\n'),
+  );
+  assert.equal(toKeepText([]), 'Belum ada catatan.');
 });

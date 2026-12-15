@@ -6,6 +6,9 @@ const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 const OPENROUTER_RETRIES = 3;
 const FETCH_TIMEOUT_MS = 20_000;
 
+export type ChatTurn = { role: 'user' | 'assistant'; text: string };
+export type ImageInput = { dataBase64: string; mimeType: string };
+
 const RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
@@ -24,27 +27,67 @@ const RESPONSE_SCHEMA = {
         required: ['item', 'amount', 'category', 'date'],
       },
     },
+    reportRange: {
+      type: 'object',
+      properties: {
+        from: { type: 'string', description: 'YYYY-MM-DD' },
+        to: { type: 'string', description: 'YYYY-MM-DD' },
+      },
+      required: ['from', 'to'],
+    },
   },
   required: ['intent', 'reply', 'expenses'],
 } as const;
 
-export function buildSystemInstruction(personaPrompt: string, today: string, weekSummary: string): string {
-  return `${personaPrompt.trim()}
+export function toBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
 
-Konteks hari ini (WIB): ${today}
-Ringkasan pengeluaran 7 hari terakhir user:
-${weekSummary}
+export function buildSystemInstruction(params: {
+  personaPrompt: string;
+  today: string;
+  nowTime: string;
+  weekSummary: string;
+  todayItems: string;
+  recentItems?: string;
+  history?: ChatTurn[];
+}): string {
+  const historyBlock =
+    params.history && params.history.length > 0
+      ? params.history.map((h) => `${h.role === 'user' ? 'User' : 'Lyta'}: ${h.text}`).join('\n')
+      : '(belum ada)';
+
+  return `${params.personaPrompt.trim()}
+
+Waktu saat ini: ${params.today} ${params.nowTime} WIB
+
+Pengeluaran hari ini (${params.today}):
+${params.todayItems}
+
+Ringkasan 7 hari terakhir:
+${params.weekSummary}
+
+Catatan terbaru (lintas tanggal):
+${params.recentItems?.trim() || '(belum ada)'}
+
+Percakapan terakhir:
+${historyBlock}
 
 Aturan output WAJIB (hanya JSON valid, tanpa markdown fence):
 {
   "intent": "expense" | "report" | "chat",
   "reply": "balasan singkat khas Lyta",
-  "expenses": [{ "item": "nama item", "amount": 25000, "category": "${CATEGORIES.join('|')}", "date": "YYYY-MM-DD" }]
+  "expenses": [{ "item": "nama item", "amount": 25000, "category": "${CATEGORIES.join('|')}", "date": "YYYY-MM-DD" }],
+  "reportRange": { "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" }
 }
 Panduan:
-- Pilih "expense" jika user mencatat pengeluaran (ekstrak semua item, konversi rb/k/jt ke integer rupiah, tanggal default ${today}).
-- Pilih "report" jika user meminta laporan mingguan, rekap, file CSV, atau grafik/HTML pengeluaran.
-- Pilih "chat" untuk pertanyaan pengeluaran (jawab pakai ringkasan di atas) atau obrolan biasa (expenses: []).`;
+- Pilih "expense" jika user mencatat pengeluaran dari teks atau foto struk/mutasi (ekstrak semua item pengeluaran, abaikan pemasukan/+saldo dan baris total/selisih, konversi rb/k/jt ke integer rupiah, tanggal default ${params.today}).
+- Pilih "report" jika user meminta laporan, export CSV, atau grafik/HTML. Sertakan "reportRange" hanya jika user menyebut periode khusus (mis. bulan ini / awal Desember / 1-6 Des); jika mingguan biasa, boleh tanpa "reportRange".
+- Pilih "chat" untuk pertanyaan jam/data/obrolan biasa (expenses: []). Jawab pertanyaan pengeluaran berdasarkan data di atas.`;
 }
 
 let cachedFreeModels: { ids: string[]; fetchedAt: number } | null = null;
@@ -91,16 +134,28 @@ export async function analyzeMessage(params: {
   personaPrompt: string;
   userText: string;
   today: string;
+  nowTime: string;
   weekSummary: string;
+  todayItems: string;
+  recentItems?: string;
+  history?: ChatTurn[];
+  image?: ImageInput;
   geminiApiKey?: string;
   geminiModel?: string;
   openrouterApiKey?: string;
 }): Promise<AiResult | null> {
-  const system = buildSystemInstruction(params.personaPrompt, params.today, params.weekSummary);
+  const system = buildSystemInstruction(params);
   const model = params.geminiModel?.trim() || DEFAULT_GEMINI_MODEL;
 
   if (params.geminiApiKey) {
     const ai = new GoogleGenAI({ apiKey: params.geminiApiKey });
+    const input = params.image
+      ? [
+          { type: 'text' as const, text: params.userText },
+          { type: 'image' as const, data: params.image.dataBase64, mime_type: params.image.mimeType },
+        ]
+      : params.userText;
+
     const primary = await firstValid(
       [
         {
@@ -108,7 +163,7 @@ export async function analyzeMessage(params: {
           run: async () => {
             const interaction = await ai.interactions.create({
               model,
-              input: params.userText,
+              input,
               system_instruction: system,
               store: false,
               response_format: {
@@ -126,7 +181,8 @@ export async function analyzeMessage(params: {
     if (primary) return primary;
   }
 
-  if (!params.openrouterApiKey) return null;
+  // OpenRouter :free text models cannot inspect images for OCR.
+  if (params.image || !params.openrouterApiKey) return null;
 
   try {
     const freeModels = await fetchOpenRouterFreeModels(params.openrouterApiKey);

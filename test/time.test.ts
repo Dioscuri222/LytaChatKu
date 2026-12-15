@@ -1,10 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { wibDate, addDays, weeklyDue } from '../src/time.ts';
+import { wibDate, wibTime, addDays, weeklyDue } from '../src/time.ts';
 
 test('wibDate uses UTC+7, so 18:00 UTC is already tomorrow in Jakarta', () => {
   assert.equal(wibDate(new Date('2026-12-15T16:59:00Z')), '2026-12-15');
   assert.equal(wibDate(new Date('2026-12-15T17:00:00Z')), '2026-12-16');
+});
+
+test('wibTime formats HH:mm in UTC+7', () => {
+  assert.equal(wibTime(new Date('2026-12-15T11:33:00Z')), '18:33');
+  assert.equal(wibTime(new Date('2026-12-15T17:05:00Z')), '00:05');
 });
 
 test('addDays crosses month and year boundaries', () => {

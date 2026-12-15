@@ -68,6 +68,13 @@ test('normalizeAiResult downgrades expense intent without expenses to chat', () 
   assert.equal(normalizeAiResult({ intent: 'report', reply: 'nih' }, TODAY)?.intent, 'report');
 });
 
+test('normalizeAiResult keeps valid reportRange and ignores invalid ones', () => {
+  const valid = normalizeAiResult({ intent: 'report', reply: 'nih', reportRange: { from: '2026-12-01', to: '2026-12-15' } }, TODAY);
+  assert.deepEqual(valid?.reportRange, { from: '2026-12-01', to: '2026-12-15' });
+  const swapped = normalizeAiResult({ intent: 'report', reply: 'nih', reportRange: { from: '2026-12-15', to: '2026-12-01' } }, TODAY);
+  assert.equal(swapped?.reportRange, undefined);
+});
+
 test('pickFreeModels keeps only :free ids and shuffles them', () => {
   const models = [{ id: 'a/x:free' }, { id: 'b/y' }, { id: 'c/z:free' }, { id: 'd/w:free' }];
   const picked = pickFreeModels(models, 2, () => 0);

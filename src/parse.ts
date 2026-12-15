@@ -1,7 +1,8 @@
 export const CATEGORIES = ['Makanan', 'Minuman', 'Transportasi', 'Belanja', 'Tagihan', 'Hiburan', 'Kesehatan', 'Lainnya'] as const;
 export type Category = (typeof CATEGORIES)[number];
 export type Expense = { item: string; amount: number; category: Category; date: string };
-export type AiResult = { intent: 'expense' | 'report' | 'chat'; reply: string; expenses: Expense[] };
+export type DateRange = { from: string; to: string };
+export type AiResult = { intent: 'expense' | 'report' | 'chat'; reply: string; expenses: Expense[]; reportRange?: DateRange };
 export type Provider = { name: string; run: () => Promise<string> };
 
 const MULTIPLIER: Record<string, number> = { rb: 1e3, ribu: 1e3, k: 1e3, jt: 1e6, juta: 1e6 };
@@ -36,6 +37,7 @@ export function extractJson(text: string): unknown {
 }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const isIsoDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 
 /** Validates model output at the trust boundary. Any bad amount rejects the whole result so the next model gets a try. */
 export function normalizeAiResult(raw: unknown, today: string): AiResult | null {
@@ -50,14 +52,20 @@ export function normalizeAiResult(raw: unknown, today: string): AiResult | null 
     const amount = parseAmount(e?.amount);
     if (!item || amount === null) return null;
     const category = CATEGORIES.includes(e.category) ? (e.category as Category) : 'Lainnya';
-    const valid = typeof e.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && !Number.isNaN(Date.parse(e.date));
-    const date = valid && e.date <= today ? e.date : today;
+    const date = isIsoDate(e.date) && e.date <= today ? e.date : today;
     expenses.push({ item, amount, category, date });
   }
 
   let intent: AiResult['intent'] = r.intent === 'expense' || r.intent === 'report' ? r.intent : 'chat';
   if (intent === 'expense' && expenses.length === 0) intent = 'chat';
-  return { intent, reply, expenses: intent === 'expense' ? expenses : [] };
+
+  const rr = r.reportRange as Record<string, unknown> | undefined;
+  const reportRange =
+    intent === 'report' && rr && isIsoDate(rr.from) && isIsoDate(rr.to) && rr.from <= rr.to
+      ? { from: rr.from, to: rr.to }
+      : undefined;
+
+  return { intent, reply, expenses: intent === 'expense' ? expenses : [], ...(reportRange ? { reportRange } : {}) };
 }
 
 export function pickFreeModels(models: { id: string }[], count: number, random = Math.random): string[] {

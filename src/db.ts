@@ -52,6 +52,16 @@ export function listExpenses(db: DatabaseSync, userId: number, from: string, to:
     .all(userId, from, to) as Row[];
 }
 
+export function hasBatch(db: DatabaseSync, userId: number, batch: number): boolean {
+  return Boolean(db.prepare('SELECT 1 FROM expenses WHERE user_id = ? AND batch = ? LIMIT 1').get(userId, batch));
+}
+
+export function listRecent(db: DatabaseSync, userId: number, limit: number): Row[] {
+  return db
+    .prepare('SELECT id, item, amount, category, date FROM expenses WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT ?')
+    .all(userId, limit) as Row[];
+}
+
 export function getMeta(db: DatabaseSync, key: string): string | null {
   const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key);
   return row ? String(row.value) : null;
@@ -66,6 +76,8 @@ export function sqliteStore(db: DatabaseSync) {
     addExpenses: async (userId: number, batch: number, expenses: Expense[]) => addExpenses(db, userId, batch, expenses),
     undoLast: async (userId: number) => undoLast(db, userId),
     listExpenses: async (userId: number, from: string, to: string) => listExpenses(db, userId, from, to),
+    hasBatch: async (userId: number, batch: number) => hasBatch(db, userId, batch),
+    listRecent: async (userId: number, limit: number) => listRecent(db, userId, limit),
     getMeta: async (key: string) => getMeta(db, key),
     setMeta: async (key: string, value: string) => setMeta(db, key, value),
   };

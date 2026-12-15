@@ -5,6 +5,10 @@ export function wibDate(now: Date): string {
   return new Date(now.getTime() + WIB_MS).toISOString().slice(0, 10);
 }
 
+export function wibTime(now: Date): string {
+  return new Date(now.getTime() + WIB_MS).toISOString().slice(11, 16);
+}
+
 export function addDays(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);

@@ -37,14 +37,17 @@ function fakeD1(): D1Like {
 
 test('d1Store adds, lists, undoes batches and stores meta', async () => {
   const store = d1Store(fakeD1());
+  assert.equal(await store.hasBatch(42, 10), false);
   await store.addExpenses(42, 10, [
     { item: 'kopi', amount: 25000, category: 'Minuman', date: '2026-12-15' },
     { item: 'parkir', amount: 5000, category: 'Transportasi', date: '2026-12-15' },
   ]);
+  assert.equal(await store.hasBatch(42, 10), true);
   await store.addExpenses(42, 11, [{ item: 'bakso', amount: 20000, category: 'Makanan', date: '2026-12-15' }]);
 
   const rows = await store.listExpenses(42, '2026-12-09', '2026-12-15');
   assert.equal(rows.length, 3);
+  assert.deepEqual((await store.listRecent(42, 2)).map((r) => r.item), ['bakso', 'parkir']);
 
   const removed = await store.undoLast(42);
   assert.deepEqual(removed.map((r) => r.item), ['bakso']);

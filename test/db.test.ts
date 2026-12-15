@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb, addExpenses, undoLast, listExpenses, getMeta, setMeta } from '../src/db.ts';
+import { openDb, addExpenses, undoLast, listExpenses, hasBatch, listRecent, getMeta, setMeta } from '../src/db.ts';
 
 const USER = 42;
 
@@ -42,4 +42,14 @@ test('meta values round-trip', () => {
   setMeta(db, 'weekly_sent', '2026-12-13');
   setMeta(db, 'weekly_sent', '2026-12-20');
   assert.equal(getMeta(db, 'weekly_sent'), '2026-12-20');
+});
+
+test('hasBatch and listRecent detect duplicate batches and return latest items', () => {
+  const db = openDb(':memory:');
+  assert.equal(hasBatch(db, USER, 55), false);
+  addExpenses(db, USER, 55, [{ item: 'kopi', amount: 25000, category: 'Minuman', date: '2026-12-01' }]);
+  addExpenses(db, USER, 56, [{ item: 'bakso', amount: 20000, category: 'Makanan', date: '2026-12-15' }]);
+  assert.equal(hasBatch(db, USER, 55), true);
+  assert.equal(hasBatch(db, 7, 55), false);
+  assert.deepEqual(listRecent(db, USER, 1).map((r) => r.item), ['bakso']);
 });

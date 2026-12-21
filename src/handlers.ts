@@ -204,6 +204,20 @@ export function createBot(cfg: BotConfig): Bot {
     return ctx.reply(`Sudah aku hapus:\n${lines.join('\n')}`);
   });
 
+  const SAVING_TARGET = 120_000;
+
+  function savingSuggestion(incomeAmount: number): string {
+    if (!Number.isFinite(incomeAmount) || incomeAmount <= 0) return '';
+    const half = Math.round(incomeAmount * 0.5);
+    const save = Math.min(half, SAVING_TARGET);
+    const pct = Math.round((save / incomeAmount) * 100);
+    const remaining = Math.max(0, SAVING_TARGET - save);
+    if (remaining === 0) {
+      return `\n\nSaran nabung: sisihkan ${rupiah(save)} (${pct}%) untuk capai target ${rupiah(SAVING_TARGET)}.`;
+    }
+    return `\n\nSaran nabung (1/2): sisihkan ${rupiah(save)} (${pct}%) dari ${rupiah(incomeAmount)} — kurang ${rupiah(remaining)} lagi menuju target ${rupiah(SAVING_TARGET)}.`;
+  }
+
   async function checkBudgetAlert(today: string): Promise<string> {
     const budget = Number((await cfg.store.getMeta(`weekly_budget_${cfg.allowedUserId}`)) ?? '0');
     if (!Number.isFinite(budget) || budget <= 0) return '';
@@ -248,7 +262,7 @@ export function createBot(cfg: BotConfig): Bot {
             : fast.category === 'Makanan'
               ? 'You Holy Big Fat Ass, sudah aku catat.'
               : 'Oke, sudah aku catat.';
-        const alert = fast.kind === 'income' ? '' : await checkBudgetAlert(today);
+        const alert = fast.kind === 'income' ? savingSuggestion(fast.amount) : await checkBudgetAlert(today);
         const reply = `${prefix}\n\nTercatat:\n- ${fast.item} ${rupiah(fast.amount)} (${fast.category}, ${fast.date})${alert}`;
         const history = await loadHistory(cfg.store, cfg.allowedUserId);
         await saveHistory(cfg.store, cfg.allowedUserId, history, userText, prefix);
@@ -307,7 +321,10 @@ export function createBot(cfg: BotConfig): Bot {
     if (result.intent === 'expense' && result.expenses.length > 0) {
       await cfg.store.addExpenses(cfg.allowedUserId, msgId, result.expenses);
       const saved = result.expenses.map((e) => `- ${e.kind === 'income' ? '+' : ''}${e.item} ${rupiah(e.amount)} (${e.category}, ${e.date})`).join('\n');
-      const alert = result.expenses.some((e) => e.kind !== 'income') ? await checkBudgetAlert(today) : '';
+      const totalIncome = result.expenses.filter((e) => e.kind === 'income').reduce((s, e) => s + e.amount, 0);
+      const alert =
+        (result.expenses.some((e) => e.kind !== 'income') ? await checkBudgetAlert(today) : '') +
+        savingSuggestion(totalIncome);
       await ctx.reply(`${result.reply}\n\nTercatat:\n${saved}${alert}`);
       return;
     }

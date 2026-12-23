@@ -204,6 +204,7 @@ export function createBot(cfg: BotConfig): Bot {
     return ctx.reply(`Sudah aku hapus:\n${lines.join('\n')}`);
   });
 
+  const WEEKLY_INCOME = 500_000;
   const SAVING_TARGET = 120_000;
 
   function savingSuggestion(incomeAmount: number): string {
@@ -283,9 +284,20 @@ export function createBot(cfg: BotConfig): Bot {
 
     const weekSummary = weekText(summarize(weekRows, from, today));
     const todayItems = todayText(todayRows, today);
+    const weekIncome = weekRows.filter((r) => r.kind === 'income').reduce((s, r) => s + r.amount, 0);
+    const weekExpense = weekRows.filter((r) => r.kind !== 'income').reduce((s, r) => s + r.amount, 0);
+    const weeklyIncomeRef = weekIncome > 0 ? weekIncome : WEEKLY_INCOME;
+    const financeSummary = [
+      `- Pemasukan mingguan acuan: ${rupiah(WEEKLY_INCOME)} (tercatat 7 hari terakhir: ${rupiah(weekIncome)})`,
+      `- Target tabungan per minggu: ${rupiah(SAVING_TARGET)}`,
+      `- Batas belanja mingguan setelah nabung: ${rupiah(WEEKLY_INCOME - SAVING_TARGET)}`,
+      `- Total pengeluaran 7 hari terakhir: ${rupiah(weekExpense)}`,
+      `- Sisa uang dari pemasukan 7 hari terakhir: ${rupiah(weeklyIncomeRef - weekExpense)}`,
+      `- Sisa jatah belanja sebelum ganggu target nabung: ${rupiah(WEEKLY_INCOME - SAVING_TARGET - weekExpense)}`,
+    ].join('\n');
     const recentItems = recentRows
       .filter((r) => r.date !== today)
-      .map((r) => `- ${r.date}: ${r.item} ${rupiah(r.amount)} (${r.category})`)
+      .map((r) => `- ${r.date}: ${r.kind === 'income' ? '+' : ''}${r.item} ${rupiah(r.amount)} (${r.category})`)
       .join('\n');
 
     const result = await analyze({
@@ -295,6 +307,7 @@ export function createBot(cfg: BotConfig): Bot {
       nowTime,
       weekSummary,
       todayItems,
+      financeSummary,
       recentItems,
       memories,
       history,

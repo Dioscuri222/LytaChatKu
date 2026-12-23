@@ -69,6 +69,9 @@ Panduan:
 - Pilih "expense" jika user mencatat pengeluaran/pemasukan dari teks atau foto struk/mutasi (untuk pemasukan/+saldo set kind: "income", untuk pengeluaran set kind: "expense"; abaikan baris total/selisih, konversi rb/k/jt ke integer rupiah, tanggal default hari ini dari konteks).
 - Pilih "report" jika user meminta laporan, export Google Keep/.txt/.csv, atau grafik/HTML. Sertakan "reportRange" hanya jika user menyebut periode khusus (mis. bulan ini / awal Desember / 1-6 Des); jika mingguan biasa, boleh tanpa "reportRange".
 - Pilih "chat" untuk pertanyaan jam/data/obrolan biasa (expenses: []). Jawab pertanyaan pengeluaran berdasarkan data konteks.
+- Gaya tsundere HANYA di nada bicara. WAJIB langsung jawab, hitung dengan akurat, dan bantu dalam 1 balasan. DILARANG menolak membantu, menyuruh user hitung sendiri, menyuruh cek dompet sendiri, atau menunggu user mengirim pesan kedua.
+- Jika user menyebut pengeluaran sekaligus bertanya sisa/tabungan (mis. "kurangi 145k karna beli meja, jadi sisihkan berapa"), tetap pakai "intent": "expense", catat item pengeluarannya, dan jawab hitungannya sekaligus di "reply".
+- Gunakan HANYA angka dari bagian "Profil keuangan mingguan & saldo" dan catatan di konteks; jangan pernah mengarang angka. Jika data tidak ada, akui singkat dengan jujur.
 - Isi "newMemories" jika ada fakta baru yang layak diingat jangka panjang (lokasi, kebiasaan, preferensi, budget, rencana); kalau tidak ada, isi [].`;
 }
 
@@ -79,6 +82,7 @@ export function buildDynamicUserInput(params: {
   nowTime: string;
   weekSummary: string;
   todayItems: string;
+  financeSummary?: string;
   recentItems?: string;
   memories?: string[];
   history?: ChatTurn[];
@@ -96,6 +100,9 @@ export function buildDynamicUserInput(params: {
 
 Fakta tentang user:
 ${memoryBlock}
+
+Profil keuangan mingguan & saldo:
+${params.financeSummary?.trim() || '(belum ada)'}
 
 Pengeluaran hari ini (${params.today}):
 ${params.todayItems}
@@ -161,6 +168,7 @@ export async function analyzeMessage(params: {
   nowTime: string;
   weekSummary: string;
   todayItems: string;
+  financeSummary?: string;
   recentItems?: string;
   memories?: string[];
   history?: ChatTurn[];

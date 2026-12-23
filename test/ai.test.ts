@@ -9,6 +9,7 @@ test('buildStaticSystemInstruction stays 100% static for Gemini implicit caching
   const sys = buildStaticSystemInstruction(persona);
   assert.match(sys, /Sakurai Mika/);
   assert.match(sys, /"newMemories"/);
+  assert.match(sys, /DILARANG menolak membantu/);
   assert.ok(!sys.includes('2026-12-15'));
   assert.ok(!sys.includes('WIB'));
 });
@@ -20,11 +21,14 @@ test('buildDynamicUserInput embeds WIB clock, memories, today items, recent item
     nowTime: '18:33',
     weekSummary: 'Total: Rp50.000 (2 catatan)',
     todayItems: 'Total hari ini: Rp25.000\nkopi Rp25.000 (Minuman)',
+    financeSummary: '- Pemasukan mingguan acuan: Rp500.000\n- Target tabungan per minggu: Rp120.000',
     recentItems: '- 2026-12-06: Makan Siang Rp15.000 (Makanan)',
     memories: ['Fasya lagi di Jogja'],
     history: [{ role: 'user', text: 'Catat 1-6 Des' }, { role: 'assistant', text: 'Sudah aku catat.' }],
   });
   assert.match(input, /2026-12-15 18:33 WIB/);
+  assert.match(input, /Rp500\.000/);
+  assert.match(input, /Rp120\.000/);
   assert.match(input, /kopi Rp25\.000/);
   assert.match(input, /2026-12-06: Makan Siang/);
   assert.match(input, /Fasya lagi di Jogja/);

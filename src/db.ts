@@ -85,6 +85,15 @@ export function deleteExpenseById(db: DatabaseSync, userId: number, id: number):
   return Number(res.changes ?? 0) > 0;
 }
 
+export function getSavingsNet(db: DatabaseSync, userId: number): number {
+  const row = db
+    .prepare(
+      "SELECT COALESCE(SUM(CASE WHEN kind = 'saving_in' THEN amount WHEN kind = 'saving_out' THEN -amount ELSE 0 END), 0) AS net FROM expenses WHERE user_id = ? AND kind IN ('saving_in', 'saving_out')",
+    )
+    .get(userId);
+  return Number(row?.net ?? 0);
+}
+
 export function getMeta(db: DatabaseSync, key: string): string | null {
   const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key);
   return row ? String(row.value) : null;
@@ -104,6 +113,7 @@ export function sqliteStore(db: DatabaseSync) {
     findExpenses: async (userId: number, query: string, limit: number) => findExpenses(db, userId, query, limit),
     updateExpenseAmount: async (userId: number, id: number, amount: number) => updateExpenseAmount(db, userId, id, amount),
     deleteExpenseById: async (userId: number, id: number) => deleteExpenseById(db, userId, id),
+    getSavingsNet: async (userId: number) => getSavingsNet(db, userId),
     getMeta: async (key: string) => getMeta(db, key),
     setMeta: async (key: string, value: string) => setMeta(db, key, value),
   };

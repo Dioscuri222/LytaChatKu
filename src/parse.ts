@@ -1,10 +1,27 @@
 export const CATEGORIES = ['Makanan', 'Minuman', 'Transportasi', 'Belanja', 'Tagihan', 'Hiburan', 'Kesehatan', 'Lainnya'] as const;
 export type Category = (typeof CATEGORIES)[number];
-export type EntryKind = 'expense' | 'income';
+export type EntryKind = 'expense' | 'income' | 'saving_in' | 'saving_out';
 export type Expense = { item: string; amount: number; category: Category; date: string; kind?: EntryKind };
 export type DateRange = { from: string; to: string };
-export type AiResult = { intent: 'expense' | 'report' | 'chat'; reply: string; expenses: Expense[]; reportRange?: DateRange; newMemories?: string[] };
+export type AiResult = {
+  intent: 'expense' | 'report' | 'chat';
+  reply: string;
+  expenses: Expense[];
+  reportRange?: DateRange;
+  newMemories?: string[];
+  forgetMemories?: string[];
+};
 export type Provider = { name: string; run: () => Promise<string> };
+
+const ENTRY_KINDS = new Set<string>(['expense', 'income', 'saving_in', 'saving_out']);
+const TRANSIENT_MEMORY_RE =
+  /(rp\.?\s*\d|\b\d+(?:[.,]\d+)?\s*(?:rb|ribu|k|jt|juta)\b|minggu ini|hari ini|kemarin|target tabungan|saldo|pendapatan|pemasukan|baru saja membeli|reset.*senin)/i;
+
+/** Filters out transient numbers, transactions, and server rules so long-term memory stays clean. */
+export function isStableMemory(fact: string): boolean {
+  const cleaned = fact.trim();
+  return cleaned.length >= 6 && !TRANSIENT_MEMORY_RE.test(cleaned);
+}
 
 const MULTIPLIER: Record<string, number> = { rb: 1e3, ribu: 1e3, k: 1e3, jt: 1e6, juta: 1e6 };
 
@@ -54,7 +71,7 @@ export function normalizeAiResult(raw: unknown, today: string): AiResult | null 
     if (!item || amount === null) return null;
     const category = CATEGORIES.includes(e.category) ? (e.category as Category) : 'Lainnya';
     const date = isIsoDate(e.date) && e.date <= today ? e.date : today;
-    const kind: EntryKind = e.kind === 'income' ? 'income' : 'expense';
+    const kind: EntryKind = ENTRY_KINDS.has(e.kind) ? (e.kind as EntryKind) : 'expense';
     expenses.push({ item, amount, category, date, kind });
   }
 
@@ -68,7 +85,11 @@ export function normalizeAiResult(raw: unknown, today: string): AiResult | null 
       : undefined;
 
   const newMemories = Array.isArray(r.newMemories)
-    ? r.newMemories.map((m) => str(m, 120)).filter(Boolean).slice(0, 3)
+    ? r.newMemories.map((m) => str(m, 120)).filter(isStableMemory).slice(0, 3)
+    : [];
+
+  const forgetMemories = Array.isArray(r.forgetMemories)
+    ? r.forgetMemories.map((m) => str(m, 80)).filter((s) => s.length >= 3).slice(0, 2)
     : [];
 
   return {
@@ -77,6 +98,7 @@ export function normalizeAiResult(raw: unknown, today: string): AiResult | null 
     expenses: intent === 'expense' ? expenses : [],
     ...(reportRange ? { reportRange } : {}),
     ...(newMemories.length > 0 ? { newMemories } : {}),
+    ...(forgetMemories.length > 0 ? { forgetMemories } : {}),
   };
 }
 
@@ -124,15 +146,64 @@ export function categorizeItem(item: string): Category {
 const AMOUNT_TOKEN = /\d+(?:[.,]\d+)?\s*(?:rb|ribu|k|jt|juta)/i;
 const SKIP_FAST_WORDS = /\b(kemarin|besok|lusa|tadi|minggu|bulan|tahun|dan|sama|plus|atau|berapa|kapan|jangan|bukan|tolong|catat|hapus|report|export|nanti|rencana|aku|saya|gue)\b|budget/i;
 
-/** Zero-token fast parser for clear short 1-3 word entries like "kopi 25rb", "15k makan siang", or "+100rb". */
+export type FastQueryKind = 'today' | 'balance' | 'savings';
+
+/** Zero-token detector for short status questions answered directly from D1. */
+export function tryFastQuery(text: string): FastQueryKind | null {
+  const s = text.trim().toLowerCase().replace(/[?.!]+$/g, '');
+  if (!s || s.includes('\n') || s.length > 48) return null;
+  if (/^(hari ini habis berapa|pengeluaran hari ini|habis berapa hari ini|jajan hari ini)$/.test(s)) return 'today';
+  if (/^(sisa uang(?:ku| aku)?(?: sekarang)?(?: berapa)?|uang(?:ku| aku)? sekarang(?: berapa)?|saldo(?: sekarang| minggu ini)?(?: berapa)?|status minggu ini|sisa kas(?: minggu ini)?(?: berapa)?)$/.test(s)) {
+    return 'balance';
+  }
+  if (/^(tabungan(?:ku| aku)?(?: sekarang)?(?: berapa)?|sisa target nabung(?: berapa)?|progres nabung(?: berapa)?|target nabung(?: sekarang)?)$/.test(s)) {
+    return 'savings';
+  }
+  return null;
+}
+
+/** Zero-token fast parser for clear short entries: expense, income (+100rb / dapat 150rb), saving_in (nabung 60rb), saving_out (beli meja 145k potong tabungan). */
 export function tryFastExpense(text: string, today: string): Expense | null {
   const trimmed = text.trim();
   if (!trimmed || trimmed.includes('\n') || SKIP_FAST_WORDS.test(trimmed)) return null;
 
-  const plusMatch = trimmed.match(/^\+(\d[\d.,]*(?:\s*(?:rb|ribu|k|jt|juta))?)$/i);
+  // "+100rb" or "+150k gaji"
+  const plusMatch = trimmed.match(/^\+(\d[\d.,]*(?:\s*(?:rb|ribu|k|jt|juta))?)(?:\s+([a-zA-Z0-9\s]{2,30}))?$/i);
   if (plusMatch) {
     const amount = parseAmount(plusMatch[1]);
-    return amount !== null ? { item: 'Pemasukan', amount, category: 'Lainnya', date: today, kind: 'income' } : null;
+    if (amount === null) return null;
+    const item = plusMatch[2]?.trim() || 'Pemasukan';
+    return { item, amount, category: 'Lainnya', date: today, kind: 'income' };
+  }
+
+  // "dapat 150rb" / "pemasukan 200rb"
+  const incMatch = trimmed.match(/^(?:dapat|dapet|pemasukan|income|gaji)\s+(\d[\d.,]*(?:\s*(?:rb|ribu|k|jt|juta))?)(?:\s+([a-zA-Z0-9\s]{2,30}))?$/i);
+  if (incMatch) {
+    const amount = parseAmount(incMatch[1]);
+    if (amount === null) return null;
+    const item = incMatch[2]?.trim() || 'Pemasukan';
+    return { item, amount, category: 'Lainnya', date: today, kind: 'income' };
+  }
+
+  // "nabung 60rb" / "tabung 120k" / "sisihkan 50rb" / "setor tabungan 60rb"
+  const saveInMatch = trimmed.match(/^(?:nabung|tabung|sisihkan|setor\s+tabungan)\s+(\d[\d.,]*(?:\s*(?:rb|ribu|k|jt|juta))?)$/i);
+  if (saveInMatch) {
+    const amount = parseAmount(saveInMatch[1]);
+    return amount !== null ? { item: 'Tabungan', amount, category: 'Lainnya', date: today, kind: 'saving_in' } : null;
+  }
+
+  // "beli meja 145k potong tabungan" / "meja 145rb dari tabungan" / "ambil tabungan 50rb"
+  const saveOutTail = trimmed.match(new RegExp(`^([a-zA-Z0-9\\s]{2,40}?)\\s+(${AMOUNT_TOKEN.source})\\s+(?:potong|dari|pakai)\\s+(?:uang\\s+)?tabungan$`, 'i'));
+  if (saveOutTail) {
+    const item = saveOutTail[1].trim();
+    const amount = parseAmount(saveOutTail[2]);
+    return item && amount !== null ? { item, amount, category: categorizeItem(item), date: today, kind: 'saving_out' } : null;
+  }
+  const saveOutTake = trimmed.match(new RegExp(`^(?:ambil|tarik|potong)\\s+(?:uang\\s+)?tabungan\\s+(${AMOUNT_TOKEN.source})(?:\\s+(?:buat|untuk|karna|karena)\\s+([a-zA-Z0-9\\s]{2,30}))?$`, 'i'));
+  if (saveOutTake) {
+    const amount = parseAmount(saveOutTake[1]);
+    const item = saveOutTake[2]?.trim() || 'Ambil tabungan';
+    return amount !== null ? { item, amount, category: categorizeItem(item), date: today, kind: 'saving_out' } : null;
   }
 
   const endAmt = trimmed.match(new RegExp(`^([a-zA-Z0-9\\s]{2,40}?)\\s+(${AMOUNT_TOKEN.source})$`, 'i'));

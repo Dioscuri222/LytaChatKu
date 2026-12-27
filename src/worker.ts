@@ -2,7 +2,7 @@ import { webhookCallback } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { d1Store, type D1Like } from './d1.ts';
 import { createBot, parseAllowedUserId, sendWeeklyBundle } from './handlers.ts';
-import { addDays, weeklyDue } from './time.ts';
+import { weekStartMonday, weeklyDue } from './time.ts';
 
 export type Env = {
   DB: D1Like;
@@ -65,7 +65,7 @@ export default {
       (f, c) => bot.api.sendDocument(allowedUserId, f, c ? { caption: c } : undefined),
       store,
       allowedUserId,
-      { from: addDays(due, -6), to: due },
+      { from: weekStartMonday(due), to: due },
     );
     await store.setMeta('weekly_sent', due);
   },

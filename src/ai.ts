@@ -23,7 +23,7 @@ const RESPONSE_SCHEMA = {
           amount: { type: 'integer' },
           category: { type: 'string', enum: [...CATEGORIES] },
           date: { type: 'string', description: 'YYYY-MM-DD' },
-          kind: { type: 'string', enum: ['expense', 'income'] },
+          kind: { type: 'string', enum: ['expense', 'income', 'saving_in', 'saving_out'] },
         },
         required: ['item', 'amount', 'category', 'date'],
       },
@@ -39,7 +39,12 @@ const RESPONSE_SCHEMA = {
     newMemories: {
       type: 'array',
       items: { type: 'string' },
-      description: 'Fakta singkat baru tentang user (maks 3 per giliran, kosong [] jika tidak ada).',
+      description: 'Hanya fakta profil/kebiasaan stabil tanpa angka uang/target/transaksi (maks 3, [] jika tidak ada).',
+    },
+    forgetMemories: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Kata kunci singkat untuk menghapus memori lama jika user minta lupa/koreksi (maks 2, [] jika tidak ada).',
     },
   },
   required: ['intent', 'reply', 'expenses'],
@@ -61,18 +66,23 @@ Aturan output WAJIB (hanya JSON valid, tanpa markdown fence):
 {
   "intent": "expense" | "report" | "chat",
   "reply": "balasan singkat khas Lyta",
-  "expenses": [{ "item": "nama item", "amount": 25000, "category": "${CATEGORIES.join('|')}", "date": "YYYY-MM-DD", "kind": "expense|income" }],
+  "expenses": [{ "item": "nama item", "amount": 25000, "category": "${CATEGORIES.join('|')}", "date": "YYYY-MM-DD", "kind": "expense|income|saving_in|saving_out" }],
   "reportRange": { "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" },
-  "newMemories": ["fakta singkat baru tentang user (maks 120 char)"]
+  "newMemories": ["fakta stabil tanpa angka/transaksi (maks 120 char)"],
+  "forgetMemories": ["kata kunci memori lama yang ingin dihapus"]
 }
 Panduan:
-- Pilih "expense" jika user mencatat pengeluaran/pemasukan dari teks atau foto struk/mutasi (untuk pemasukan/+saldo set kind: "income", untuk pengeluaran set kind: "expense"; abaikan baris total/selisih, konversi rb/k/jt ke integer rupiah, tanggal default hari ini dari konteks).
-- Pilih "report" jika user meminta laporan, export Google Keep/.txt/.csv, atau grafik/HTML. Sertakan "reportRange" hanya jika user menyebut periode khusus (mis. bulan ini / awal Desember / 1-6 Des); jika mingguan biasa, boleh tanpa "reportRange".
-- Pilih "chat" untuk pertanyaan jam/data/obrolan biasa (expenses: []). Jawab pertanyaan pengeluaran berdasarkan data konteks.
-- Gaya tsundere HANYA di nada bicara. WAJIB langsung jawab, hitung dengan akurat, dan bantu dalam 1 balasan. DILARANG menolak membantu, menyuruh user hitung sendiri, menyuruh cek dompet sendiri, atau menunggu user mengirim pesan kedua.
-- Jika user menyebut pengeluaran sekaligus bertanya sisa/tabungan (mis. "kurangi 145k karna beli meja, jadi sisihkan berapa"), tetap pakai "intent": "expense", catat item pengeluarannya, dan jawab hitungannya sekaligus di "reply".
-- Gunakan HANYA angka dari bagian "Profil keuangan mingguan & saldo" dan catatan di konteks; jangan pernah mengarang angka. Jika data tidak ada, akui singkat dengan jujur.
-- Isi "newMemories" jika ada fakta baru yang layak diingat jangka panjang (lokasi, kebiasaan, preferensi, budget, rencana); kalau tidak ada, isi [].`;
+- "expense": catat transaksi (teks/foto struk; abaikan baris total/selisih, ubah rb/k/jt ke integer rupiah, tanggal default hari ini). Pilih "kind" tepat:
+  - "expense": belanja dari kas mingguan/harian.
+  - "income": pemasukan kas baru.
+  - "saving_in": setor/sisihkan uang ke tabungan.
+  - "saving_out": belanja atau penarikan yang dipotong dari tabungan (contoh: "beli meja 145k potong dari tabungan" -> saving_out, BUKAN expense).
+- "report": permintaan laporan, export Google Keep/.txt/.csv, atau grafik/HTML (isi "reportRange" hanya jika user sebut periode khusus).
+- "chat": pertanyaan jam/data/obrolan biasa (expenses: []).
+- Gaya tsundere HANYA di nada bicara. WAJIB langsung jawab, hitung akurat, dan bantu dalam 1 balasan. DILARANG menolak membantu, menyuruh user hitung sendiri, atau menyuruh cek dompet sendiri.
+- Jika user menyebut transaksi sekaligus bertanya sisa, tetap pakai "intent": "expense", catat itemnya, dan jawab hitungannya di "reply".
+- Gunakan HANYA angka dari "Keuangan minggu ini" dan catatan di konteks; jangan pernah mengarang angka.
+- "newMemories": hanya preferensi/kebiasaan stabil tanpa nominal uang, target mingguan, saldo, atau transaksi. Gunakan "forgetMemories" jika user minta melupakan sesuatu.`;
 }
 
 /** Dynamic per-turn context placed in the user input after the static system prefix. */
@@ -96,26 +106,23 @@ export function buildDynamicUserInput(params: {
       ? params.memories.map((m) => `- ${m}`).join('\n')
       : '(belum ada)';
 
-  return `Konteks saat ini: ${params.today} ${params.nowTime} WIB
-
-Fakta tentang user:
+  return `Fakta stabil:
 ${memoryBlock}
 
-Profil keuangan mingguan & saldo:
+Keuangan minggu ini (Senin-Minggu):
 ${params.financeSummary?.trim() || '(belum ada)'}
-
-Pengeluaran hari ini (${params.today}):
-${params.todayItems}
-
-Ringkasan 7 hari terakhir:
 ${params.weekSummary}
 
-Catatan terbaru (sebelum hari ini):
+Hari ini (${params.today}):
+${params.todayItems}
+
+Riwayat sebelumnya:
 ${params.recentItems?.trim() || '(belum ada)'}
 
-Percakapan terakhir:
+Obrolan terakhir:
 ${historyBlock}
 
+Waktu: ${params.today} ${params.nowTime} WIB
 Pesan user:
 ${params.userText}`;
 }
@@ -200,13 +207,19 @@ export async function analyzeMessage(params: {
               input,
               system_instruction: system,
               store: false,
-              generation_config: { max_output_tokens: 512 },
+              generation_config: { max_output_tokens: 320 },
               response_format: {
                 type: 'text',
                 mime_type: 'application/json',
                 schema: RESPONSE_SCHEMA,
               },
             });
+            const u = (interaction as { usage?: Record<string, unknown> }).usage;
+            if (u) {
+              console.log(
+                `[ai-usage] model=${model} in=${u.total_input_tokens ?? '?'} cached=${u.total_cached_tokens ?? 0} out=${u.total_output_tokens ?? '?'}`,
+              );
+            }
             return interaction.output_text ?? '';
           },
         },

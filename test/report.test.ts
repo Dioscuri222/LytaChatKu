@@ -124,3 +124,33 @@ test('toKeepText calculates running balance when income rows are present', () =>
     ].join('\n'),
   );
 });
+
+test('toKeepText separates saving_in (reduces cash) and saving_out (does not reduce cash)', () => {
+  const txt = toKeepText([
+    { id: 1, item: 'Pemasukan', amount: 200000, category: 'Lainnya', date: '2026-12-24', kind: 'income' },
+    { id: 2, item: 'Tabungan', amount: 60000, category: 'Lainnya', date: '2026-12-24', kind: 'saving_in' },
+    { id: 3, item: 'meja', amount: 145000, category: 'Belanja', date: '2026-12-24', kind: 'saving_out' },
+  ]);
+  assert.equal(
+    txt,
+    [
+      '24 Desember Kamis',
+      '+200.000',
+      '60.000 [Ke Tabungan] Tabungan',
+      '[Dari Tabungan] 145.000 meja',
+      '= 60.000 - 200.000',
+      '= 140.000',
+    ].join('\n'),
+  );
+  assert.equal(
+    summarize(
+      [
+        { id: 2, item: 'Tabungan', amount: 60000, category: 'Lainnya', date: '2026-12-24', kind: 'saving_in' },
+        { id: 3, item: 'meja', amount: 145000, category: 'Belanja', date: '2026-12-24', kind: 'saving_out' },
+      ],
+      '2026-12-21',
+      '2026-12-27',
+    ).total,
+    0,
+  );
+});

@@ -30,7 +30,7 @@ export function summarize(rows: Row[], from: string, to: string): Summary {
   let total = 0;
   let count = 0;
   for (const row of rows) {
-    if (row.kind === 'income') continue;
+    if (row.kind && row.kind !== 'expense') continue;
     if (row.date < from || row.date > to) continue;
     total += row.amount;
     count += 1;
@@ -62,7 +62,7 @@ export function weekText(summary: Summary): string {
 }
 
 export function todayText(rows: Row[], date: string): string {
-  const today = rows.filter((row) => row.date === date && row.kind !== 'income');
+  const today = rows.filter((row) => row.date === date && (!row.kind || row.kind === 'expense'));
   if (today.length === 0) return 'Belum ada catatan hari ini.';
   const total = today.reduce((sum, row) => sum + row.amount, 0);
   const items = today.map((row) => `${row.item} ${rupiah(row.amount)} (${row.category})`);
@@ -137,11 +137,14 @@ export function toKeepText(rows: Row[]): string {
   for (const date of ascDates) {
     const items = byDate.get(date)!;
     const incomes = items.filter((r) => r.kind === 'income');
-    const expenses = items.filter((r) => r.kind !== 'income');
+    const expenses = items.filter((r) => !r.kind || r.kind === 'expense');
+    const savingIns = items.filter((r) => r.kind === 'saving_in');
+    const savingOuts = items.filter((r) => r.kind === 'saving_out');
     const dayIncome = incomes.reduce((s, r) => s + r.amount, 0);
-    const dayExpense = expenses.reduce((s, r) => s + r.amount, 0);
+    const dayCashOut =
+      expenses.reduce((s, r) => s + r.amount, 0) + savingIns.reduce((s, r) => s + r.amount, 0);
     const available = balance + dayIncome;
-    const closing = available - dayExpense;
+    const closing = available - dayCashOut;
     balance = closing;
 
     const lines = [
@@ -152,12 +155,14 @@ export function toKeepText(rows: Row[]): string {
           : `+${Math.round(r.amount).toLocaleString('id-ID')} ${r.item}`,
       ),
       ...expenses.map((r) => `${Math.round(r.amount).toLocaleString('id-ID')} ${r.item}`),
+      ...savingIns.map((r) => `${Math.round(r.amount).toLocaleString('id-ID')} [Ke Tabungan] ${r.item}`),
+      ...savingOuts.map((r) => `[Dari Tabungan] ${Math.round(r.amount).toLocaleString('id-ID')} ${r.item}`),
       ...(hasIncome
         ? [
-            `= ${Math.round(dayExpense).toLocaleString('id-ID')} - ${Math.round(available).toLocaleString('id-ID')}`,
+            `= ${Math.round(dayCashOut).toLocaleString('id-ID')} - ${Math.round(available).toLocaleString('id-ID')}`,
             `= ${Math.round(closing).toLocaleString('id-ID')}`,
           ]
-        : [`= ${Math.round(dayExpense).toLocaleString('id-ID')}`]),
+        : [`= ${Math.round(dayCashOut).toLocaleString('id-ID')}`]),
     ];
     blocks.set(date, lines.join('\n'));
   }
@@ -186,7 +191,7 @@ export function toHtml(summary: Summary, rows: Row[], note: string): string {
     }).join('')}</ol>`
     : '<p class="chart-empty">Belum ada data harian.</p>';
 
-  const expenseRows = rows.filter((row) => row.kind !== 'income' && row.date >= summary.from && row.date <= summary.to);
+  const expenseRows = rows.filter((row) => (!row.kind || row.kind === 'expense') && row.date >= summary.from && row.date <= summary.to);
   const transactionRows = hasRows
     ? expenseRows.map((row) =>
       `<tr><td>${escapeHtml(dateLabel(row.date))}</td><td>${escapeHtml(row.item)}</td><td>${escapeHtml(row.category)}</td><td class="amount">${rupiah(row.amount)}</td></tr>`,

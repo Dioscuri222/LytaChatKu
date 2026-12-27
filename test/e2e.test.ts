@@ -80,7 +80,7 @@ function harness() {
           intent: 'expense',
           reply: 'You Holy Big Fat Ass, aku catat ya.',
           expenses: [{ item: 'Makan malam', amount: 25000, category: 'Makanan', date: params.today }],
-          newMemories: ['Budget makan malam 25rb'],
+          newMemories: ['Suka makan ramen malam'],
         };
       }
       if (params.userText.includes('export')) {
@@ -134,7 +134,7 @@ test('E2E: passes WIB clock, today items, recent items, history and exports cust
   assert.match(aiCalls[1].todayItems, /Makan malam Rp25\.000/);
   assert.match(aiCalls[1].recentItems ?? '', /2026-12-06: Makan Siang/);
   assert.ok(!(aiCalls[1].recentItems ?? '').includes('Makan malam')); // no overlap with todayItems
-  assert.deepEqual(aiCalls[1].memories, ['Budget makan malam 25rb']);
+  assert.deepEqual(aiCalls[1].memories, ['Suka makan ramen malam']);
   assert.equal(aiCalls[1].historyLen, 2);
   assert.match(sent[1].text ?? '', /18:33 WIB/);
 
@@ -207,4 +207,48 @@ test('Worker HTTP: /health returns ok and /webhook rejects missing/wrong secret'
 
   const badSecret = await worker.fetch(new Request('https://example.com/webhook', { method: 'POST', body: '{}' }), env);
   assert.equal(badSecret.status, 401);
+});
+
+test('E2E: Monday resets weekly income to Rp0 and saving_out does not reduce weekly cash', async () => {
+  const store = sqliteStore(openDb(':memory:'));
+  const sent: string[] = [];
+  let aiCalled = 0;
+  // Seed Sunday income from previous week (2026-12-20)
+  await store.addExpenses(USER_ID, 1, [{ item: 'Gaji Minggu Lalu', amount: 500000, category: 'Lainnya', date: '2026-12-20', kind: 'income' }]);
+
+  const monday = new Date('2026-12-21T03:00:00Z'); // 10:00 WIB Monday
+  const bot = createBot({
+    token: '123:test',
+    allowedUserId: USER_ID,
+    personaPrompt: 'Kamu adalah Lyta.',
+    store,
+    botInfo: BOT_INFO,
+    now: () => monday,
+    analyze: async () => {
+      aiCalled += 1;
+      return { intent: 'chat', reply: 'ok', expenses: [] };
+    },
+  });
+  bot.api.config.use(async (_prev, method, payload) => {
+    if (method === 'sendMessage') sent.push(String((payload as Record<string, unknown>).text ?? ''));
+    return { ok: true, result: { message_id: sent.length } } as never;
+  });
+
+  await bot.handleUpdate(textUpdate(1, 801, 'sisa uang sekarang berapa?'));
+  assert.match(sent[0], /Pemasukan: Rp0/);
+  assert.match(sent[0], /Sisa kas minggu ini: Rp0/);
+
+  await bot.handleUpdate(textUpdate(2, 802, 'beli meja 145k potong tabungan'));
+  assert.match(sent[1], /potong dari tabungan/);
+
+  await bot.handleUpdate(textUpdate(3, 803, 'tabungan berapa?'));
+  assert.match(sent[2], /Dipakai dari tabungan minggu ini: Rp145\.000/);
+
+  await bot.handleUpdate(textUpdate(4, 804, 'nabung 100rb'));
+  assert.match(sent[3], /Rp100\.000 \/ Rp120\.000/);
+
+  await bot.handleUpdate(textUpdate(5, 805, '+200rb'));
+  assert.match(sent[4], /Rp20\.000/); // remaining target after 100k already saved!
+
+  assert.equal(aiCalled, 0);
 });

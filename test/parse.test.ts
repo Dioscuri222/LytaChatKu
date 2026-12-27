@@ -1,7 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseAmount, extractJson, normalizeAiResult, pickFreeModels, firstValid, loadPersonaPrompt, tryFastExpense } from '../src/parse.ts';
+import {
+  parseAmount,
+  extractJson,
+  normalizeAiResult,
+  pickFreeModels,
+  firstValid,
+  loadPersonaPrompt,
+  tryFastExpense,
+  tryFastQuery,
+  isStableMemory,
+} from '../src/parse.ts';
 
 test('parseAmount understands Indonesian shorthand', () => {
   assert.equal(parseAmount('25rb'), 25000);
@@ -75,16 +85,49 @@ test('normalizeAiResult keeps valid reportRange and ignores invalid ones', () =>
   assert.equal(swapped?.reportRange, undefined);
 });
 
-test('normalizeAiResult extracts up to 3 trimmed newMemories', () => {
-  const r = normalizeAiResult({ intent: 'chat', reply: 'ok', newMemories: ['  Lagi di Jogja  ', '', 'Suka matcha', 'A', 'B'] }, TODAY);
-  assert.deepEqual(r?.newMemories, ['Lagi di Jogja', 'Suka matcha', 'A']);
+test('normalizeAiResult extracts up to 3 stable newMemories and filters transient numbers', () => {
+  const r = normalizeAiResult(
+    {
+      intent: 'chat',
+      reply: 'ok',
+      newMemories: [
+        '  Lagi tinggal di Jogja  ',
+        'Target tabungan minggu ini adalah Rp370.000',
+        'Suka minum matcha hangat',
+        'User baru saja membeli meja seharga Rp145.000',
+        'Bangun pagi jam enam',
+      ],
+      forgetMemories: ['target tabungan'],
+    },
+    TODAY,
+  );
+  assert.deepEqual(r?.newMemories, ['Lagi tinggal di Jogja', 'Suka minum matcha hangat', 'Bangun pagi jam enam']);
+  assert.deepEqual(r?.forgetMemories, ['target tabungan']);
+  assert.equal(isStableMemory('Target tabungan minggu ini adalah Rp370.000'), false);
+  assert.equal(isStableMemory('Suka makan ramen saat malam hari'), true);
 });
 
-test('tryFastExpense parses single obvious expense without AI and skips complex text', () => {
+test('tryFastExpense parses expense, income, saving_in, saving_out and skips complex text', () => {
   assert.deepEqual(tryFastExpense('kopi 25rb', TODAY), { item: 'kopi', amount: 25000, category: 'Minuman', date: TODAY });
   assert.deepEqual(tryFastExpense('15k makan siang', TODAY), { item: 'makan siang', amount: 15000, category: 'Makanan', date: TODAY });
+  assert.deepEqual(tryFastExpense('+150rb gaji', TODAY), { item: 'gaji', amount: 150000, category: 'Lainnya', date: TODAY, kind: 'income' });
+  assert.deepEqual(tryFastExpense('nabung 60rb', TODAY), { item: 'Tabungan', amount: 60000, category: 'Lainnya', date: TODAY, kind: 'saving_in' });
+  assert.deepEqual(tryFastExpense('beli meja 145k potong tabungan', TODAY), {
+    item: 'beli meja',
+    amount: 145000,
+    category: 'Belanja',
+    date: TODAY,
+    kind: 'saving_out',
+  });
   assert.equal(tryFastExpense('beli kopi 25rb dan parkir 5rb', TODAY), null);
   assert.equal(tryFastExpense('kemarin kopi 25rb', TODAY), null);
+});
+
+test('tryFastQuery recognizes zero-token status questions', () => {
+  assert.equal(tryFastQuery('hari ini habis berapa?'), 'today');
+  assert.equal(tryFastQuery('sisa uang sekarang berapa?'), 'balance');
+  assert.equal(tryFastQuery('progres nabung?'), 'savings');
+  assert.equal(tryFastQuery('besok makan apa ya'), null);
 });
 
 test('pickFreeModels keeps only :free ids and shuffles them', () => {

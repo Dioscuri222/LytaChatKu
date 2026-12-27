@@ -10,6 +10,7 @@ export type Store = {
   findExpenses(userId: number, query: string, limit: number): Promise<Row[]>;
   updateExpenseAmount(userId: number, id: number, amount: number): Promise<boolean>;
   deleteExpenseById(userId: number, id: number): Promise<boolean>;
+  getSavingsNet(userId: number): Promise<number>;
   getMeta(key: string): Promise<string | null>;
   setMeta(key: string, value: string): Promise<void>;
 };
@@ -98,6 +99,16 @@ export function d1Store(db: D1Like): Store {
         .bind(userId, id)
         .all<{ id: number }>();
       return results.length > 0;
+    },
+
+    async getSavingsNet(userId) {
+      const row = await db
+        .prepare(
+          "SELECT COALESCE(SUM(CASE WHEN kind = 'saving_in' THEN amount WHEN kind = 'saving_out' THEN -amount ELSE 0 END), 0) AS net FROM expenses WHERE user_id = ? AND kind IN ('saving_in', 'saving_out')",
+        )
+        .bind(userId)
+        .first<{ net: number }>();
+      return Number(row?.net ?? 0);
     },
 
     async getMeta(key) {

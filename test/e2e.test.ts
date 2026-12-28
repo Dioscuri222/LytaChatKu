@@ -143,15 +143,15 @@ test('E2E: passes WIB clock, today items, recent items, history and exports cust
   assert.ok(htmlDoc?.content?.includes('Makan malam'));
 });
 
-test('E2E: fast-path handles clock question and obvious 1-item expense with 0 AI calls', async () => {
+test('E2E: routes natural chat and expenses through AI without template replies', async () => {
   const { bot, store, sent, aiCalls } = harness();
   await bot.handleUpdate(textUpdate(1, 601, 'jam berapa sekarang?'));
   assert.match(sent[0].text ?? '', /18:33 WIB/);
 
-  await bot.handleUpdate(textUpdate(2, 602, 'kopi 25rb'));
-  assert.match(sent[1].text ?? '', /kopi Rp25\.000 \(Minuman, 2026-12-15\)/);
+  await bot.handleUpdate(textUpdate(2, 602, 'Aku makan malem nanti budgetnya 25k'));
+  assert.match(sent[1].text ?? '', /Makan malam Rp25\.000/);
   assert.equal((await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15')).length, 1);
-  assert.equal(aiCalls.length, 0);
+  assert.equal(aiCalls.length, 2);
 });
 
 test('E2E: /export 30 sends Google Keep .txt and /undo works without AI calls', async () => {
@@ -176,11 +176,12 @@ test('E2E: photo OCR processes receipt image into expense', async () => {
 
 test('E2E: weekly budget alert, /find, /edit and /del work end-to-end', async () => {
   const { bot, store, sent } = harness();
+  await store.addExpenses(USER_ID, 700, [{ item: 'kopi', amount: 85000, category: 'Minuman', date: '2026-12-15' }]);
   await bot.handleUpdate(textUpdate(1, 701, '/budget 100rb'));
   assert.match(sent[0].text ?? '', /Rp100\.000/);
 
-  await bot.handleUpdate(textUpdate(2, 702, 'kopi 85rb'));
-  assert.match(sent[1].text ?? '', /85%/);
+  await bot.handleUpdate(textUpdate(2, 702, 'Aku makan malem nanti budgetnya 25k'));
+  assert.match(sent[1].text ?? '', /110%/);
 
   await bot.handleUpdate(textUpdate(3, 703, '/find kopi'));
   assert.match(sent[2].text ?? '', /#1 .*kopi Rp85\.000/);
@@ -190,7 +191,7 @@ test('E2E: weekly budget alert, /find, /edit and /del work end-to-end', async ()
 
   await bot.handleUpdate(textUpdate(5, 705, '/del 1'));
   assert.match(sent[4].text ?? '', /Dihapus #1/);
-  assert.equal((await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15')).length, 0);
+  assert.equal((await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15')).length, 1);
 });
 
 test('Worker HTTP: /health returns ok and /webhook rejects missing/wrong secret', async () => {
@@ -209,10 +210,10 @@ test('Worker HTTP: /health returns ok and /webhook rejects missing/wrong secret'
   assert.equal(badSecret.status, 401);
 });
 
-test('E2E: Monday resets weekly income to Rp0 and saving_out does not reduce weekly cash', async () => {
+test('E2E: Monday resets weekly income to Rp0 in AI context and saving_out does not reduce weekly cash', async () => {
   const store = sqliteStore(openDb(':memory:'));
   const sent: string[] = [];
-  let aiCalled = 0;
+  const seenFinance: string[] = [];
   // Seed Sunday income from previous week (2026-12-20)
   await store.addExpenses(USER_ID, 1, [{ item: 'Gaji Minggu Lalu', amount: 500000, category: 'Lainnya', date: '2026-12-20', kind: 'income' }]);
 
@@ -224,9 +225,16 @@ test('E2E: Monday resets weekly income to Rp0 and saving_out does not reduce wee
     store,
     botInfo: BOT_INFO,
     now: () => monday,
-    analyze: async () => {
-      aiCalled += 1;
-      return { intent: 'chat', reply: 'ok', expenses: [] };
+    analyze: async (params) => {
+      seenFinance.push(params.financeSummary ?? '');
+      if (params.userText.includes('potong tabungan')) {
+        return {
+          intent: 'expense',
+          reply: 'Oke, meja aku catat dari tabungan.',
+          expenses: [{ item: 'meja', amount: 145000, category: 'Belanja', date: params.today, kind: 'saving_out' }],
+        };
+      }
+      return { intent: 'chat', reply: 'Sip.', expenses: [] };
     },
   });
   bot.api.config.use(async (_prev, method, payload) => {
@@ -235,20 +243,14 @@ test('E2E: Monday resets weekly income to Rp0 and saving_out does not reduce wee
   });
 
   await bot.handleUpdate(textUpdate(1, 801, 'sisa uang sekarang berapa?'));
-  assert.match(sent[0], /Pemasukan: Rp0/);
-  assert.match(sent[0], /Sisa kas minggu ini: Rp0/);
+  assert.match(seenFinance[0], /Pemasukan minggu ini: Rp0/);
+  assert.match(seenFinance[0], /sisa 6 hari menuju Minggu/);
+  assert.match(seenFinance[0], /Sisa kas minggu ini: Rp0/);
 
   await bot.handleUpdate(textUpdate(2, 802, 'beli meja 145k potong tabungan'));
-  assert.match(sent[1], /potong dari tabungan/);
+  assert.match(sent[1], /\[Dari Tabungan\] meja Rp145\.000/);
 
   await bot.handleUpdate(textUpdate(3, 803, 'tabungan berapa?'));
-  assert.match(sent[2], /Dipakai dari tabungan minggu ini: Rp145\.000/);
-
-  await bot.handleUpdate(textUpdate(4, 804, 'nabung 100rb'));
-  assert.match(sent[3], /Rp100\.000 \/ Rp120\.000/);
-
-  await bot.handleUpdate(textUpdate(5, 805, '+200rb'));
-  assert.match(sent[4], /Rp20\.000/); // remaining target after 100k already saved!
-
-  assert.equal(aiCalled, 0);
+  assert.match(seenFinance[2], /Potong tabungan minggu ini: Rp145\.000/);
+  assert.match(seenFinance[2], /Sisa kas minggu ini: Rp0/);
 });

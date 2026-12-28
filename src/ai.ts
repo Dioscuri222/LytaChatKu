@@ -81,6 +81,7 @@ Panduan:
 - "chat": pertanyaan jam/data/obrolan biasa (expenses: []).
 - Gaya tsundere HANYA di nada bicara. WAJIB langsung jawab, hitung akurat, dan bantu dalam 1 balasan. DILARANG menolak membantu, menyuruh user hitung sendiri, atau menyuruh cek dompet sendiri.
 - Jika user menyebut transaksi sekaligus bertanya sisa, tetap pakai "intent": "expense", catat itemnya, dan jawab hitungannya di "reply".
+- Jika user mencatat pemasukan dan target tabungan mingguan (Rp120.000) belum tercapai, selipkan saran nabung yang natural dan fleksibel langsung di "reply" — jangan selalu mematok persen tetap (seperti selalu 50% atau 24%); sesuaikan dengan sisa target, pengeluaran minggu ini, sisa kas, dan sisa hari menuju Minggu.
 - Gunakan HANYA angka dari "Keuangan minggu ini" dan catatan di konteks; jangan pernah mengarang angka.
 - "newMemories": hanya preferensi/kebiasaan stabil tanpa nominal uang, target mingguan, saldo, atau transaksi. Gunakan "forgetMemories" jika user minta melupakan sesuatu.`;
 }

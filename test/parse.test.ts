@@ -158,6 +158,6 @@ test('firstValid returns null when every provider fails', async () => {
 test('loadPersonaPrompt pulls the ready-to-use prompt out of PERSONA.md', () => {
   const prompt = loadPersonaPrompt(readFileSync(new URL('../PERSONA.md', import.meta.url), 'utf8'));
   assert.match(prompt, /^Kamu adalah Sakurai Mika/);
-  assert.match(prompt, /You Holy Big Fat Ass/);
+  assert.ok(!prompt.includes('You Holy Big Fat Ass'));
   assert.throws(() => loadPersonaPrompt('# no prompt here'));
 });

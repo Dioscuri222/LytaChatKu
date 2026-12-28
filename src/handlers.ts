@@ -2,7 +2,7 @@ import { Bot, InputFile } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { analyzeMessage, toBase64, type ChatTurn, type ImageInput } from './ai.ts';
 import type { Store } from './d1.ts';
-import { isStableMemory, parseAmount, tryFastExpense, tryFastQuery, type DateRange, type EntryKind } from './parse.ts';
+import { isStableMemory, parseAmount, type DateRange, type EntryKind } from './parse.ts';
 import { defaultNote, rupiah, summarize, toHtml, toKeepText, todayText, weekText } from './report.ts';
 import { addDays, weekStartMonday, wibDate, wibTime } from './time.ts';
 
@@ -253,22 +253,6 @@ export function createBot(cfg: BotConfig): Bot {
   const WEEKLY_INCOME = 500_000;
   const SAVING_TARGET = 120_000;
 
-  function savingSuggestion(incomeAmount: number, savedThisWeek = 0): string {
-    if (!Number.isFinite(incomeAmount) || incomeAmount <= 0) return '';
-    const remainingTarget = Math.max(0, SAVING_TARGET - savedThisWeek);
-    if (remainingTarget === 0) {
-      return `\n\nTarget nabung minggu ini (${rupiah(SAVING_TARGET)}) sudah tercapai.`;
-    }
-    const half = Math.round(incomeAmount * 0.5);
-    const save = Math.min(half, remainingTarget);
-    const pct = Math.round((save / incomeAmount) * 100);
-    const afterRemaining = Math.max(0, remainingTarget - save);
-    if (afterRemaining === 0) {
-      return `\n\nSaran nabung: sisihkan ${rupiah(save)} (${pct}%) untuk capai sisa target ${rupiah(SAVING_TARGET)} minggu ini.`;
-    }
-    return `\n\nSaran nabung (1/2): sisihkan ${rupiah(save)} (${pct}%) dari ${rupiah(incomeAmount)} — kurang ${rupiah(afterRemaining)} lagi menuju target ${rupiah(SAVING_TARGET)} minggu ini.`;
-  }
-
   async function checkBudgetAlert(today: string): Promise<string> {
     const budget = Number((await cfg.store.getMeta(`weekly_budget_${cfg.allowedUserId}`)) ?? '0');
     if (!Number.isFinite(budget) || budget <= 0) return '';
@@ -297,68 +281,8 @@ export function createBot(cfg: BotConfig): Bot {
     const today = wibDate(now);
     const nowTime = wibTime(now);
     const weekFrom = weekStartMonday(today);
-
-    if (!image) {
-      if (/^jam berapa(\s+sekarang)?\??$/i.test(userText)) {
-        const reply = `Sekarang jam ${nowTime} WIB.`;
-        const history = await loadHistory(cfg.store, cfg.allowedUserId);
-        await saveHistory(cfg.store, cfg.allowedUserId, history, userText, reply);
-        await ctx.reply(reply);
-        return;
-      }
-      const fastQuery = tryFastQuery(userText);
-      if (fastQuery) {
-        const weekRows = await cfg.store.listExpenses(cfg.allowedUserId, weekFrom, today);
-        const stats = computeWeekStats(weekRows);
-        let reply = '';
-        if (fastQuery === 'today') {
-          reply = todayText(weekRows, today);
-        } else if (fastQuery === 'savings') {
-          const net = await cfg.store.getSavingsNet(cfg.allowedUserId);
-          const rem = Math.max(0, SAVING_TARGET - stats.savingIn);
-          reply = `Progres nabung minggu ini: ${rupiah(stats.savingIn)} / ${rupiah(SAVING_TARGET)} (sisa target ${rupiah(rem)}).\nDipakai dari tabungan minggu ini: ${rupiah(stats.savingOut)}.\nSaldo tabungan bersih tercatat: ${rupiah(net)}.`;
-        } else {
-          const rem = Math.max(0, SAVING_TARGET - stats.savingIn);
-          reply = [
-            `Status minggu ini (${weekFrom} s.d. ${today}):`,
-            `- Pemasukan: ${rupiah(stats.income)}`,
-            `- Pengeluaran kas: ${rupiah(stats.cashExpense)}`,
-            `- Setor tabungan: ${rupiah(stats.savingIn)} / ${rupiah(SAVING_TARGET)} (kurang ${rupiah(rem)})`,
-            `- Dipakai dari tabungan: ${rupiah(stats.savingOut)}`,
-            `- Sisa kas minggu ini: ${rupiah(stats.cashRemaining)}`,
-          ].join('\n');
-        }
-        await ctx.reply(reply);
-        return;
-      }
-      const fast = tryFastExpense(userText, today);
-      if (fast) {
-        await cfg.store.addExpenses(cfg.allowedUserId, msgId, [fast]);
-        let prefix: string;
-        let tail = '';
-        if (fast.kind === 'income') {
-          prefix = 'Oke, pemasukan dicatat.';
-          const weekRows = await cfg.store.listExpenses(cfg.allowedUserId, weekFrom, today);
-          const stats = computeWeekStats(weekRows);
-          tail = savingSuggestion(fast.amount, stats.savingIn);
-        } else if (fast.kind === 'saving_in') {
-          const weekRows = await cfg.store.listExpenses(cfg.allowedUserId, weekFrom, today);
-          const stats = computeWeekStats(weekRows);
-          prefix = 'Oke, masuk tabungan.';
-          tail = `\n\nProgres nabung minggu ini: ${rupiah(stats.savingIn)} / ${rupiah(SAVING_TARGET)}.`;
-        } else if (fast.kind === 'saving_out') {
-          prefix = 'Oke, dicatat potong dari tabungan (tidak mengurangi kas mingguan).';
-        } else {
-          prefix = fast.category === 'Makanan' ? 'You Holy Big Fat Ass, sudah aku catat.' : 'Oke, sudah aku catat.';
-          tail = await checkBudgetAlert(today);
-        }
-        const reply = `${prefix}\n\nTercatat:\n- ${kindPrefix(fast.kind)}${fast.item} ${rupiah(fast.amount)} (${fast.category}, ${fast.date})${tail}`;
-        const history = await loadHistory(cfg.store, cfg.allowedUserId);
-        await saveHistory(cfg.store, cfg.allowedUserId, history, userText, prefix);
-        await ctx.reply(reply);
-        return;
-      }
-    }
+    const dayOfWeek = new Date(`${today}T00:00:00Z`).getUTCDay(); // 0=Sun..6=Sat
+    const daysLeftToSunday = dayOfWeek === 0 ? 0 : 7 - dayOfWeek;
 
     const [weekRows, recentRows, savingsNet, history, memories] = await Promise.all([
       cfg.store.listExpenses(cfg.allowedUserId, weekFrom, today),
@@ -374,7 +298,7 @@ export function createBot(cfg: BotConfig): Bot {
     const stats = computeWeekStats(weekRows);
     const savingTargetRemaining = Math.max(0, SAVING_TARGET - stats.savingIn);
     const financeSummary = [
-      `- Periode: ${weekFrom} s.d. ${today} (reset Senin = Rp0)`,
+      `- Periode: ${weekFrom} s.d. ${today} (reset Senin = Rp0; sisa ${daysLeftToSunday} hari menuju Minggu)`,
       `- Pemasukan minggu ini: ${rupiah(stats.income)} (acuan: ${rupiah(WEEKLY_INCOME)})`,
       `- Pengeluaran kas minggu ini: ${rupiah(stats.cashExpense)}`,
       `- Tabungan minggu ini: ${rupiah(stats.savingIn)} / ${rupiah(SAVING_TARGET)} (kurang ${rupiah(savingTargetRemaining)})`,
@@ -422,12 +346,8 @@ export function createBot(cfg: BotConfig): Bot {
       const saved = result.expenses
         .map((e) => `- ${kindPrefix(e.kind)}${e.item} ${rupiah(e.amount)} (${e.category}, ${e.date})`)
         .join('\n');
-      const totalIncome = result.expenses.filter((e) => e.kind === 'income').reduce((s, e) => s + e.amount, 0);
       const hasCashExpense = result.expenses.some((e) => !e.kind || e.kind === 'expense');
-      const newSavingIn = result.expenses.filter((e) => e.kind === 'saving_in').reduce((s, e) => s + e.amount, 0);
-      const alert =
-        (hasCashExpense ? await checkBudgetAlert(today) : '') +
-        savingSuggestion(totalIncome, stats.savingIn + newSavingIn);
+      const alert = hasCashExpense ? await checkBudgetAlert(today) : '';
       await ctx.reply(`${result.reply}\n\nTercatat:\n${saved}${alert}`);
       return;
     }

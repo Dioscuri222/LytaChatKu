@@ -61,7 +61,7 @@ test('toHtml escapes user text, marks the top category and has no em dash', () =
   assert.ok(!html.includes('<script>alert'));
   assert.ok(html.includes('&lt;script&gt;'));
   assert.ok(html.includes('Catatan &lt;b&gt;Lyta&lt;/b&gt;'));
-  assert.match(html, /class="bar top"[^>]*>[\s\S]*?Makanan/);
+  assert.match(html, /class="cat-name">Makanan<\/span>[\s\S]*?class="bar top"/);
   assert.ok(!html.includes('\u2014'));
   assert.ok(html.includes('<html lang="id">'));
 });

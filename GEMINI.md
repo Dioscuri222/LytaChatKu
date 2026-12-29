@@ -1,7 +1,7 @@
 # LytaMyChat — Project Context & Preferences
 
-## Workflow Shortcut (`commit` / `deploy` / `push`)
-- Jika user meminta **"commit"**, **"deploy"**, **"push"**, atau **"update ke terbaru"**:
+## Workflow Otomatis (`commit` / `push` / `deploy`)
+- Untuk project **LytaMyChat**, **setiap perubahan kode yang sudah selesai** (tidak perlu menunggu diminta) **maupun** jika user meminta **"commit"**, **"deploy"**, **"push"**, atau **"update ke terbaru"**:
   1. Jalankan verifikasi (`npm test`) terlebih dahulu.
   2. Jika tidak ada error, langsung jalankan semuanya berurutan:
      - `git add` & `git commit` perubahan yang relevan

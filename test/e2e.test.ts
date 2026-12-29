@@ -245,12 +245,12 @@ test('E2E: Monday resets weekly income to Rp0 in AI context and saving_out does 
   await bot.handleUpdate(textUpdate(1, 801, 'sisa uang sekarang berapa?'));
   assert.match(seenFinance[0], /Pemasukan minggu ini: Rp0/);
   assert.match(seenFinance[0], /sisa 6 hari menuju Minggu/);
-  assert.match(seenFinance[0], /Sisa kas minggu ini: Rp0/);
+  assert.match(seenFinance[0], /Sisa uang minggu ini: Rp0/);
 
   await bot.handleUpdate(textUpdate(2, 802, 'beli meja 145k potong tabungan'));
   assert.match(sent[1], /\[Dari Tabungan\] meja Rp145\.000/);
 
   await bot.handleUpdate(textUpdate(3, 803, 'tabungan berapa?'));
   assert.match(seenFinance[2], /Potong tabungan minggu ini: Rp145\.000/);
-  assert.match(seenFinance[2], /Sisa kas minggu ini: Rp0/);
+  assert.match(seenFinance[2], /Sisa uang minggu ini: Rp0/);
 });

@@ -298,12 +298,12 @@ export function createBot(cfg: BotConfig): Bot {
     const stats = computeWeekStats(weekRows);
     const savingTargetRemaining = Math.max(0, SAVING_TARGET - stats.savingIn);
     const financeSummary = [
-      `- Periode: ${weekFrom} s.d. ${today} (reset Senin = Rp0; sisa ${daysLeftToSunday} hari menuju Minggu)`,
+      `- Rentang: ${weekFrom} s.d. ${today} (reset Senin = Rp0; sisa ${daysLeftToSunday} hari menuju Minggu)`,
       `- Pemasukan minggu ini: ${rupiah(stats.income)} (acuan: ${rupiah(WEEKLY_INCOME)})`,
-      `- Pengeluaran kas minggu ini: ${rupiah(stats.cashExpense)}`,
+      `- Pengeluaran minggu ini: ${rupiah(stats.cashExpense)}`,
       `- Tabungan minggu ini: ${rupiah(stats.savingIn)} / ${rupiah(SAVING_TARGET)} (kurang ${rupiah(savingTargetRemaining)})`,
       `- Potong tabungan minggu ini: ${rupiah(stats.savingOut)} | Saldo tabungan bersih: ${rupiah(savingsNet)}`,
-      `- Sisa kas minggu ini: ${rupiah(stats.cashRemaining)}`,
+      `- Sisa uang minggu ini: ${rupiah(stats.cashRemaining)}`,
     ].join('\n');
     const recentItems = recentRows
       .filter((r) => r.date !== today)

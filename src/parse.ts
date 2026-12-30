@@ -3,10 +3,16 @@ export type Category = (typeof CATEGORIES)[number];
 export type EntryKind = 'expense' | 'income' | 'saving_in' | 'saving_out';
 export type Expense = { item: string; amount: number; category: Category; date: string; kind?: EntryKind };
 export type DateRange = { from: string; to: string };
+export type AgentAction =
+  | { type: 'edit_expense'; id: number; item?: string; amount?: number; category?: Category; date?: string; kind?: EntryKind }
+  | { type: 'delete_expense'; id: number }
+  | { type: 'set_budget'; amount: number }
+  | { type: 'set_reminders'; enabled?: boolean; snoozeDate?: string };
 export type AiResult = {
   intent: 'expense' | 'report' | 'chat';
   reply: string;
   expenses: Expense[];
+  actions?: AgentAction[];
   reportRange?: DateRange;
   newMemories?: string[];
   forgetMemories?: string[];
@@ -57,6 +63,61 @@ export function extractJson(text: string): unknown {
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const isIsoDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 
+function normalizeAction(raw: unknown, today: string): AgentAction | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const a = raw as Record<string, unknown>;
+  const type = a.type;
+
+  if (type === 'delete_expense') {
+    const id = Number(a.id);
+    return Number.isSafeInteger(id) && id > 0 ? { type: 'delete_expense', id } : null;
+  }
+
+  if (type === 'edit_expense') {
+    const id = Number(a.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    const patch: Extract<AgentAction, { type: 'edit_expense' }> = { type: 'edit_expense', id };
+    const item = str(a.item, 100);
+    if (item) patch.item = item;
+    if (a.amount !== undefined && a.amount !== null && a.amount !== '') {
+      const amount = parseAmount(a.amount);
+      if (amount === null) return null;
+      patch.amount = amount;
+    }
+    if (typeof a.category === 'string' && CATEGORIES.includes(a.category as Category)) {
+      patch.category = a.category as Category;
+    }
+    if (isIsoDate(a.date) && a.date <= today) {
+      patch.date = a.date;
+    }
+    if (typeof a.kind === 'string' && ENTRY_KINDS.has(a.kind)) {
+      patch.kind = a.kind as EntryKind;
+    }
+    const hasChange =
+      patch.item !== undefined ||
+      patch.amount !== undefined ||
+      patch.category !== undefined ||
+      patch.date !== undefined ||
+      patch.kind !== undefined;
+    return hasChange ? patch : null;
+  }
+
+  if (type === 'set_budget') {
+    if (a.amount === 0 || a.amount === '0') return { type: 'set_budget', amount: 0 };
+    const amount = parseAmount(a.amount);
+    return amount !== null ? { type: 'set_budget', amount } : null;
+  }
+
+  if (type === 'set_reminders') {
+    const act: Extract<AgentAction, { type: 'set_reminders' }> = { type: 'set_reminders' };
+    if (typeof a.enabled === 'boolean') act.enabled = a.enabled;
+    if (isIsoDate(a.snoozeDate)) act.snoozeDate = a.snoozeDate;
+    return act.enabled !== undefined || act.snoozeDate !== undefined ? act : null;
+  }
+
+  return null;
+}
+
 /** Validates model output at the trust boundary. Any bad amount rejects the whole result so the next model gets a try. */
 export function normalizeAiResult(raw: unknown, today: string): AiResult | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -74,6 +135,10 @@ export function normalizeAiResult(raw: unknown, today: string): AiResult | null 
     const kind: EntryKind = ENTRY_KINDS.has(e.kind) ? (e.kind as EntryKind) : 'expense';
     expenses.push({ item, amount, category, date, kind });
   }
+
+  const actions = Array.isArray(r.actions)
+    ? r.actions.map((a) => normalizeAction(a, today)).filter((a): a is AgentAction => a !== null).slice(0, 3)
+    : [];
 
   let intent: AiResult['intent'] = r.intent === 'expense' || r.intent === 'report' ? r.intent : 'chat';
   if (intent === 'expense' && expenses.length === 0) intent = 'chat';
@@ -96,6 +161,7 @@ export function normalizeAiResult(raw: unknown, today: string): AiResult | null 
     intent,
     reply,
     expenses: intent === 'expense' ? expenses : [],
+    ...(actions.length > 0 ? { actions } : {}),
     ...(reportRange ? { reportRange } : {}),
     ...(newMemories.length > 0 ? { newMemories } : {}),
     ...(forgetMemories.length > 0 ? { forgetMemories } : {}),

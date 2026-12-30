@@ -4,9 +4,9 @@ compatibility_date = "2026-12-01"
 workers_dev = true
 preview_urls = false
 
-# Sunday 20:00 WIB = 13:00 UTC
+# Sunday 20:00 WIB = 13:00 UTC; Daily 08:00, 13:00, 21:00 WIB = 01:00, 06:00, 14:00 UTC
 [triggers]
-crons = ["0 13 * * SUN"]
+crons = ["0 13 * * SUN", "0 1,6,14 * * *"]
 
 [[d1_databases]]
 binding = "DB"

@@ -1,9 +1,16 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { EntryKind, Expense } from './parse.ts';
+import type { Category, EntryKind, Expense } from './parse.ts';
 
 export type Row = Omit<Expense, 'kind'> & { id: number; kind?: EntryKind };
+export type ExpensePatch = {
+  item?: string;
+  amount?: number;
+  category?: Category;
+  date?: string;
+  kind?: EntryKind;
+};
 
 export function openDb(path: string): DatabaseSync {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -33,15 +40,70 @@ export function openDb(path: string): DatabaseSync {
 
 /** `batch` groups the rows from one chat message, so /undo removes all of them together. */
 export function addExpenses(db: DatabaseSync, userId: number, batch: number, expenses: Expense[]): void {
-  const insert = db.prepare('INSERT INTO expenses (user_id, batch, item, amount, category, date, kind) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  addExpensesReturning(db, userId, batch, expenses);
+}
+
+export function addExpensesReturning(db: DatabaseSync, userId: number, batch: number, expenses: Expense[]): Row[] {
+  if (expenses.length === 0) return [];
+  const insert = db.prepare(
+    'INSERT INTO expenses (user_id, batch, item, amount, category, date, kind) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, item, amount, category, date, kind',
+  );
+  const inserted: Row[] = [];
   db.exec('BEGIN');
   try {
-    for (const e of expenses) insert.run(userId, batch, e.item, e.amount, e.category, e.date, e.kind ?? 'expense');
+    for (const e of expenses) {
+      const row = insert.get(userId, batch, e.item, e.amount, e.category, e.date, e.kind ?? 'expense') as Row | undefined;
+      if (row) inserted.push(row);
+    }
     db.exec('COMMIT');
+    return inserted;
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
   }
+}
+
+export function deleteBatch(db: DatabaseSync, userId: number, batch: number): Row[] {
+  return db
+    .prepare('DELETE FROM expenses WHERE user_id = ? AND batch = ? RETURNING id, item, amount, category, date, kind')
+    .all(userId, batch) as Row[];
+}
+
+export function getExpenseById(db: DatabaseSync, userId: number, id: number): Row | null {
+  const row = db
+    .prepare('SELECT id, item, amount, category, date, kind FROM expenses WHERE user_id = ? AND id = ? LIMIT 1')
+    .get(userId, id) as Row | undefined;
+  return row ?? null;
+}
+
+export function updateExpense(db: DatabaseSync, userId: number, id: number, patch: ExpensePatch): Row | null {
+  const sets: string[] = [];
+  const values: (string | number)[] = [];
+  if (patch.item !== undefined) {
+    sets.push('item = ?');
+    values.push(patch.item);
+  }
+  if (patch.amount !== undefined) {
+    sets.push('amount = ?');
+    values.push(patch.amount);
+  }
+  if (patch.category !== undefined) {
+    sets.push('category = ?');
+    values.push(patch.category);
+  }
+  if (patch.date !== undefined) {
+    sets.push('date = ?');
+    values.push(patch.date);
+  }
+  if (patch.kind !== undefined) {
+    sets.push('kind = ?');
+    values.push(patch.kind);
+  }
+  if (sets.length === 0) return getExpenseById(db, userId, id);
+  const row = db
+    .prepare(`UPDATE expenses SET ${sets.join(', ')} WHERE user_id = ? AND id = ? RETURNING id, item, amount, category, date, kind`)
+    .get(...values, userId, id) as Row | undefined;
+  return row ?? null;
 }
 
 export function undoLast(db: DatabaseSync, userId: number): Row[] {
@@ -106,11 +168,16 @@ export function setMeta(db: DatabaseSync, key: string, value: string): void {
 export function sqliteStore(db: DatabaseSync) {
   return {
     addExpenses: async (userId: number, batch: number, expenses: Expense[]) => addExpenses(db, userId, batch, expenses),
+    addExpensesReturning: async (userId: number, batch: number, expenses: Expense[]) =>
+      addExpensesReturning(db, userId, batch, expenses),
     undoLast: async (userId: number) => undoLast(db, userId),
+    deleteBatch: async (userId: number, batch: number) => deleteBatch(db, userId, batch),
     listExpenses: async (userId: number, from: string, to: string) => listExpenses(db, userId, from, to),
     hasBatch: async (userId: number, batch: number) => hasBatch(db, userId, batch),
     listRecent: async (userId: number, limit: number) => listRecent(db, userId, limit),
     findExpenses: async (userId: number, query: string, limit: number) => findExpenses(db, userId, query, limit),
+    getExpenseById: async (userId: number, id: number) => getExpenseById(db, userId, id),
+    updateExpense: async (userId: number, id: number, patch: ExpensePatch) => updateExpense(db, userId, id, patch),
     updateExpenseAmount: async (userId: number, id: number, amount: number) => updateExpenseAmount(db, userId, id, amount),
     deleteExpenseById: async (userId: number, id: number) => deleteExpenseById(db, userId, id),
     getSavingsNet: async (userId: number) => getSavingsNet(db, userId),

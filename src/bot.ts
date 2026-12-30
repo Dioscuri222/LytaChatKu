@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { openDb, sqliteStore } from './db.ts';
+import { buildReminderKeyboard, escapeHtml } from './format.ts';
 import { createBot, parseAllowedUserId, sendWeeklyBundle } from './handlers.ts';
 import { loadPersonaPrompt } from './parse.ts';
+import { runDueReminders } from './reminders.ts';
 import { addDays, weeklyDue } from './time.ts';
 
 export { parseAllowedUserId };
@@ -33,27 +35,49 @@ function main(): void {
     openrouterApiKey: process.env.OPENROUTER_API_KEY?.trim() || undefined,
   });
 
-  const checkWeekly = async () => {
-    const due = weeklyDue(new Date(), await store.getMeta('weekly_sent'));
-    if (!due) return;
+  const checkSchedules = async () => {
+    const now = new Date();
+    const due = weeklyDue(now, await store.getMeta('weekly_sent'));
+    if (due) {
+      try {
+        await sendWeeklyBundle(
+          (t) => bot.api.sendMessage(allowedUserId, t),
+          (f, c) => bot.api.sendDocument(allowedUserId, f, c ? { caption: c } : undefined),
+          store,
+          allowedUserId,
+          { from: addDays(due, -6), to: due },
+        );
+        await store.setMeta('weekly_sent', due);
+      } catch (err) {
+        console.error('[weekly]', err);
+      }
+    }
     try {
-      await sendWeeklyBundle(
-        (t) => bot.api.sendMessage(allowedUserId, t),
-        (f, c) => bot.api.sendDocument(allowedUserId, f, c ? { caption: c } : undefined),
-        store,
-        allowedUserId,
-        { from: addDays(due, -6), to: due },
+      await runDueReminders(
+        {
+          store,
+          userId: allowedUserId,
+          personaPrompt,
+          geminiApiKey: process.env.GEMINI_API_KEY?.trim() || undefined,
+          geminiModel: process.env.GEMINI_MODEL?.trim() || undefined,
+          openrouterApiKey: process.env.OPENROUTER_API_KEY?.trim() || undefined,
+          sendReminder: (text, _slot, today) =>
+            bot.api.sendMessage(allowedUserId, escapeHtml(text), {
+              parse_mode: 'HTML',
+              reply_markup: buildReminderKeyboard(today),
+            }),
+        },
+        now,
       );
-      await store.setMeta('weekly_sent', due);
     } catch (err) {
-      console.error('[weekly]', err);
+      console.error('[reminder]', err);
     }
   };
 
   // shortcut: local polling + in-process interval; Cloudflare Workers uses src/worker.ts + cron trigger.
-  const timer = setInterval(checkWeekly, 15 * 60_000);
+  const timer = setInterval(checkSchedules, 15 * 60_000);
   timer.unref();
-  void checkWeekly();
+  void checkSchedules();
 
   const shutdown = () => {
     clearInterval(timer);

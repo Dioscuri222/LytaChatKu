@@ -254,3 +254,106 @@ test('E2E: Monday resets weekly income to Rp0 in AI context and saving_out does 
   assert.match(seenFinance[2], /Potong tabungan minggu ini: Rp145\.000/);
   assert.match(seenFinance[2], /Sisa uang minggu ini: Rp0/);
 });
+
+test('E2E: chat actions edit/delete with ID guardrail, inline Undo/Potong Tabungan, and /remind', async () => {
+  const store = sqliteStore(openDb(':memory:'));
+  const sent: { method: string; text?: string; reply_markup?: unknown }[] = [];
+
+  const bot = createBot({
+    token: '123:test',
+    allowedUserId: USER_ID,
+    personaPrompt: 'Kamu adalah Lyta.',
+    store,
+    botInfo: BOT_INFO,
+    now: () => FIXED_NOW,
+    analyze: async (params) => {
+      if (params.userText.includes('kopi 25rb')) {
+        return {
+          intent: 'expense',
+          reply: 'Oke kucatet.',
+          expenses: [{ item: 'kopi', amount: 25000, category: 'Minuman', date: params.today }],
+        };
+      }
+      if (params.userText.includes('salah harusnya 18rb')) {
+        const m = params.todayItems.match(/#(\d+)/);
+        const id = m ? Number(m[1]) : 0;
+        return {
+          intent: 'chat',
+          reply: 'Beres, udah kubenerin.',
+          expenses: [],
+          actions: [
+            { type: 'edit_expense', id, amount: 18000 },
+            { type: 'delete_expense', id: 999999 }, // out-of-context ID must be blocked
+          ],
+        };
+      }
+      return { intent: 'chat', reply: 'Oke.', expenses: [] };
+    },
+  });
+
+  bot.api.config.use(async (_prev, method, payload) => {
+    const p = payload as Record<string, unknown>;
+    if (method === 'sendMessage' || method === 'editMessageText') {
+      sent.push({ method, text: String(p.text ?? ''), reply_markup: p.reply_markup });
+    }
+    return { ok: true, result: { message_id: sent.length } } as never;
+  });
+
+  // 1. Add expense -> gets HTML card + inline buttons
+  await bot.handleUpdate(textUpdate(1, 901, 'kopi 25rb'));
+  const rows1 = await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15');
+  assert.equal(rows1.length, 1);
+  assert.match(sent[0].text ?? '', /<b>kopi Rp25\.000<\/b>/);
+
+  // 2. Natural chat edit + guardrail check
+  await bot.handleUpdate(textUpdate(2, 902, 'eh kopi tadi salah harusnya 18rb'));
+  const rows2 = await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15');
+  assert.equal(rows2[0].amount, 18000);
+  assert.match(sent[1].text ?? '', /<b>Diubah<\/b>/);
+  assert.ok(!(sent[1].text ?? '').includes('999999'));
+
+  // 3. Inline button: move to saving_out
+  const cbMove: Update = {
+    update_id: 3,
+    callback_query: {
+      id: 'cb1',
+      from: { id: USER_ID, is_bot: false, first_name: 'Fasya' },
+      chat_instance: 'ci1',
+      data: `cb:kind:${rows2[0].id}:saving_out`,
+      message: {
+        message_id: 1,
+        date: Math.floor(FIXED_NOW.getTime() / 1000),
+        chat: { id: USER_ID, type: 'private', first_name: 'Fasya' },
+        text: 'old',
+      },
+    },
+  };
+  await bot.handleUpdate(cbMove);
+  const rows3 = await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15');
+  assert.equal(rows3[0].kind, 'saving_out');
+
+  // 4. Inline button: Undo batch 901
+  const cbUndo: Update = {
+    update_id: 4,
+    callback_query: {
+      id: 'cb2',
+      from: { id: USER_ID, is_bot: false, first_name: 'Fasya' },
+      chat_instance: 'ci1',
+      data: 'cb:undo:901',
+      message: {
+        message_id: 1,
+        date: Math.floor(FIXED_NOW.getTime() / 1000),
+        chat: { id: USER_ID, type: 'private', first_name: 'Fasya' },
+        text: 'old',
+      },
+    },
+  };
+  await bot.handleUpdate(cbUndo);
+  assert.equal((await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15')).length, 0);
+
+  // 5. /remind command
+  await bot.handleUpdate(textUpdate(5, 905, '/remind off'));
+  assert.equal(await store.getMeta(`reminders_enabled_${USER_ID}`), '0');
+  await bot.handleUpdate(textUpdate(6, 906, '/remind on'));
+  assert.equal(await store.getMeta(`reminders_enabled_${USER_ID}`), '1');
+});

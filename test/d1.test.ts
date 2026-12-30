@@ -56,4 +56,15 @@ test('d1Store adds, lists, undoes batches and stores meta', async () => {
   assert.equal(await store.getMeta('weekly_sent'), null);
   await store.setMeta('weekly_sent', '2026-12-20');
   assert.equal(await store.getMeta('weekly_sent'), '2026-12-20');
+
+  const inserted = await store.addExpensesReturning(42, 12, [{ item: 'meja', amount: 145000, category: 'Belanja', date: '2026-12-15' }]);
+  assert.equal(inserted.length, 1);
+  const updated = await store.updateExpense(42, inserted[0].id, { amount: 140000, kind: 'saving_out' });
+  assert.equal(updated?.amount, 140000);
+  assert.equal(updated?.kind, 'saving_out');
+  assert.equal((await store.getExpenseById(42, inserted[0].id))?.amount, 140000);
+
+  const deletedBatch = await store.deleteBatch(42, 12);
+  assert.equal(deletedBatch.length, 1);
+  assert.equal(await store.getExpenseById(42, inserted[0].id), null);
 });

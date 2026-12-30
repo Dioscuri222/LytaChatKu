@@ -1,16 +1,16 @@
-import { Bot, InputFile } from 'grammy';
+import { Bot, InlineKeyboard, InputFile } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
-import { analyzeMessage, toBase64, type ChatTurn, type ImageInput } from './ai.ts';
+import { computeWeekStats, kindPrefix, runAgentTurn, SAVING_TARGET } from './agent.ts';
+import { analyzeMessage, toBase64, type ImageInput } from './ai.ts';
 import type { Store } from './d1.ts';
-import { isStableMemory, parseAmount, type DateRange, type EntryKind } from './parse.ts';
+import { buildReportKeyboard, buildTurnKeyboard, escapeHtml, formatAgentReplyHtml, formatRowHtml } from './format.ts';
+import { parseAmount, type DateRange, type EntryKind } from './parse.ts';
+import { remindersDoneKey, remindersEnabledKey, remindersSnoozeKey } from './reminders.ts';
 import { defaultNote, rupiah, summarize, toHtml, toKeepText, todayText, weekText } from './report.ts';
-import { addDays, weekStartMonday, wibDate, wibTime } from './time.ts';
+import { addDays, weekStartMonday, wibDate } from './time.ts';
 
 const encoder = new TextEncoder();
-const MAX_HISTORY_TURNS = 4;
-const MAX_MEMORIES = 15;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-const HISTORY_TEXT_MAX = 180;
 
 export type BotConfig = {
   token: string;
@@ -56,87 +56,6 @@ export async function sendWeeklyBundle(
   await sendDoc(new InputFile(encoder.encode(toHtml(summary, rows, note)), `mychat-report-${range.to}.html`), 'Laporan visual (.html)');
 }
 
-async function loadStringList(store: Store, key: string, max: number): Promise<string[]> {
-  try {
-    const raw = await store.getMeta(key);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string').slice(-max) : [];
-  } catch {
-    return [];
-  }
-}
-
-async function saveMemories(
-  store: Store,
-  userId: number,
-  prev: string[],
-  incoming: string[],
-  forget: string[] = [],
-): Promise<void> {
-  const validIncoming = incoming.filter(isStableMemory);
-  if (validIncoming.length === 0 && forget.length === 0) return;
-  const forgetLower = forget.map((f) => f.toLowerCase()).filter(Boolean);
-  const merged = prev.filter((m) => !forgetLower.some((kw) => m.toLowerCase().includes(kw)));
-  for (const fact of validIncoming) {
-    if (!merged.some((m) => m.toLowerCase() === fact.toLowerCase())) merged.push(fact);
-  }
-  await store.setMeta(`memories_${userId}`, JSON.stringify(merged.slice(-MAX_MEMORIES)));
-}
-
-async function loadHistory(store: Store, userId: number): Promise<ChatTurn[]> {
-  try {
-    const raw = await store.getMeta(`history_${userId}`);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(-MAX_HISTORY_TURNS) : [];
-  } catch {
-    return [];
-  }
-}
-
-async function saveHistory(store: Store, userId: number, prev: ChatTurn[], userText: string, reply: string): Promise<void> {
-  const next = [
-    ...prev,
-    { role: 'user' as const, text: userText.slice(0, HISTORY_TEXT_MAX) },
-    { role: 'assistant' as const, text: reply.slice(0, HISTORY_TEXT_MAX) },
-  ];
-  await store.setMeta(`history_${userId}`, JSON.stringify(next.slice(-MAX_HISTORY_TURNS)));
-}
-
-function kindPrefix(kind: EntryKind | undefined): string {
-  switch (kind) {
-    case 'income':
-      return '+';
-    case 'saving_in':
-      return '[Ke Tabungan] ';
-    case 'saving_out':
-      return '[Dari Tabungan] ';
-    default:
-      return '';
-  }
-}
-
-function computeWeekStats(rows: { amount: number; kind?: EntryKind }[]) {
-  let income = 0;
-  let cashExpense = 0;
-  let savingIn = 0;
-  let savingOut = 0;
-  for (const r of rows) {
-    if (r.kind === 'income') income += r.amount;
-    else if (r.kind === 'saving_in') savingIn += r.amount;
-    else if (r.kind === 'saving_out') savingOut += r.amount;
-    else cashExpense += r.amount;
-  }
-  return {
-    income,
-    cashExpense,
-    savingIn,
-    savingOut,
-    cashRemaining: income - cashExpense - savingIn,
-  };
-}
-
 function mimeFromPath(path: string): string {
   const lower = path.toLowerCase();
   if (lower.endsWith('.png')) return 'image/png';
@@ -167,7 +86,7 @@ export function createBot(cfg: BotConfig): Bot {
 
   bot.command('start', (ctx) =>
     ctx.reply(
-      'Aku Lyta. Kirim saja pengeluaranmu kayak chat biasa (misal: "kopi 25rb parkir 5rb", "+100rb") atau foto struk, nanti aku catat.\n\nPerintah cepat:\n/today - pengeluaran hari ini\n/report [hari] - ringkasan (default 7 hari)\n/export [hari] - kirim ringkasan + Google Keep (.txt) + .html\n/budget [nominal] - atur batas mingguan (0 = nonaktif)\n/find <kata> - cari transaksi\n/edit <id> <nominal> - ubah nominal\n/del <id> - hapus item tertentu\n/undo - hapus catatan terakhir',
+      'Aku Lyta. Kirim saja pengeluaranmu kayak chat biasa (misal: "kopi 25rb parkir 5rb", "+100rb", atau "kopi tadi salah harusnya 20rb") atau foto struk, nanti aku urus.\n\nPerintah cepat:\n/today - pengeluaran hari ini\n/report [hari] - ringkasan (default 7 hari)\n/export [hari] - kirim ringkasan + Google Keep (.txt) + .html\n/budget [nominal] - atur batas mingguan (0 = nonaktif)\n/remind [on|off|snooze|status] - atur pengingat harian\n/find <kata> - cari transaksi\n/edit <id> <nominal> - ubah nominal\n/del <id> - hapus item tertentu\n/undo - hapus catatan terakhir',
     ),
   );
 
@@ -186,6 +105,31 @@ export function createBot(cfg: BotConfig): Bot {
     if (amt === null) return ctx.reply('Format nominal tidak valid. Contoh: /budget 350rb');
     await cfg.store.setMeta(key, String(amt));
     return ctx.reply(`Budget mingguan diset ke ${rupiah(amt)}.`);
+  });
+
+  bot.command('remind', async (ctx) => {
+    const arg = (ctx.match?.trim() || 'status').toLowerCase();
+    const today = wibDate(getNow());
+    const enabledKey = remindersEnabledKey(cfg.allowedUserId);
+    const snoozeKey = remindersSnoozeKey(cfg.allowedUserId);
+
+    if (arg === 'on') {
+      await Promise.all([cfg.store.setMeta(enabledKey, '1'), cfg.store.setMeta(snoozeKey, '')]);
+      return ctx.reply('Pengingat otomatis diaktifkan (Senin 08:00, makan siang 13:00, malam 21:00 WIB — hanya kalau perlu).');
+    }
+    if (arg === 'off') {
+      await cfg.store.setMeta(enabledKey, '0');
+      return ctx.reply('Pengingat otomatis dimatikan. Kirim /remind on kapan saja untuk menyalakan lagi.');
+    }
+    if (arg === 'snooze') {
+      await cfg.store.setMeta(snoozeKey, today);
+      return ctx.reply(`Pengingat hari ini (${today}) dibisukan.`);
+    }
+    const [enabled, snoozeUntil] = await Promise.all([cfg.store.getMeta(enabledKey), cfg.store.getMeta(snoozeKey)]);
+    const isOn = enabled !== '0';
+    const snoozed = Boolean(snoozeUntil && snoozeUntil >= today);
+    const status = !isOn ? 'Nonaktif' : snoozed ? `Aktif (dibisukan s.d. ${snoozeUntil})` : 'Aktif';
+    return ctx.reply(`Status pengingat: ${status}\nJadwal: Senin 08:00, 13:00 (kalau belum catat), 21:00 WIB.\nPakai: /remind on | off | snooze`);
   });
 
   bot.command('find', async (ctx) => {
@@ -219,7 +163,7 @@ export function createBot(cfg: BotConfig): Bot {
   bot.command('today', async (ctx) => {
     const today = wibDate(getNow());
     const rows = await cfg.store.listExpenses(cfg.allowedUserId, today, today);
-    return ctx.reply(todayText(rows, today));
+    return ctx.reply(todayText(rows, today), { reply_markup: buildReportKeyboard(7) });
   });
 
   bot.command('report', async (ctx) => {
@@ -227,7 +171,7 @@ export function createBot(cfg: BotConfig): Bot {
     const days = parseDaysArg(ctx.match);
     const from = addDays(today, -(days - 1));
     const rows = await cfg.store.listExpenses(cfg.allowedUserId, from, today);
-    return ctx.reply(weekText(summarize(rows, from, today)));
+    return ctx.reply(weekText(summarize(rows, from, today)), { reply_markup: buildReportKeyboard(days) });
   });
 
   bot.command('export', async (ctx) => {
@@ -250,84 +194,114 @@ export function createBot(cfg: BotConfig): Bot {
     return ctx.reply(`Sudah aku hapus:\n${lines.join('\n')}`);
   });
 
-  const WEEKLY_INCOME = 500_000;
-  const SAVING_TARGET = 120_000;
+  bot.on('callback_query:data', async (ctx) => {
+    const data = ctx.callbackQuery.data;
 
-  async function checkBudgetAlert(today: string): Promise<string> {
-    const budget = Number((await cfg.store.getMeta(`weekly_budget_${cfg.allowedUserId}`)) ?? '0');
-    if (!Number.isFinite(budget) || budget <= 0) return '';
-    const weekFrom = weekStartMonday(today);
-    const rows = await cfg.store.listExpenses(cfg.allowedUserId, weekFrom, today);
-    const total = summarize(rows, weekFrom, today).total;
-    const pct = Math.round((total / budget) * 100);
-    if (total >= budget) return `\n\nPeringatan budget mingguan: ${rupiah(total)} / ${rupiah(budget)} (${pct}%).`;
-    if (total >= budget * 0.8) return `\n\nInfo budget mingguan: ${rupiah(total)} / ${rupiah(budget)} (${pct}%).`;
-    return '';
-  }
-
-  async function processAiTurn(
-    ctx: { message: { message_id: number }; reply: (t: string) => Promise<unknown>; replyWithDocument: (f: InputFile, o?: { caption?: string }) => Promise<unknown> },
-    userText: string,
-    image?: ImageInput,
-  ): Promise<void> {
-    const msgId = ctx.message.message_id;
-    const seenKey = `seen_msg_${cfg.allowedUserId}_${msgId}`;
-    if ((await cfg.store.getMeta(seenKey)) === '1' || (await cfg.store.hasBatch(cfg.allowedUserId, msgId))) {
+    if (data.startsWith('cb:undo:')) {
+      const batch = Number(data.slice('cb:undo:'.length));
+      if (!Number.isSafeInteger(batch) || batch <= 0) {
+        await ctx.answerCallbackQuery({ text: 'Batch tidak valid.' });
+        return;
+      }
+      const removed = await cfg.store.deleteBatch(cfg.allowedUserId, batch);
+      if (removed.length === 0) {
+        await ctx.answerCallbackQuery({ text: 'Catatan sudah pernah dihapus.' });
+        await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+        return;
+      }
+      const lines = removed.map((r) => `• <s>${escapeHtml(kindPrefix(r.kind) + r.item + ' ' + rupiah(r.amount))}</s>`);
+      await ctx.answerCallbackQuery({ text: 'Catatan dibatalkan.' });
+      await ctx
+        .editMessageText(`<b>Dibatalkan</b>\n${lines.join('\n')}`, { parse_mode: 'HTML' })
+        .catch(() => {});
       return;
     }
-    await cfg.store.setMeta(seenKey, '1');
 
-    const now = getNow();
-    const today = wibDate(now);
-    const nowTime = wibTime(now);
-    const weekFrom = weekStartMonday(today);
-    const dayOfWeek = new Date(`${today}T00:00:00Z`).getUTCDay(); // 0=Sun..6=Sat
-    const daysLeftToSunday = dayOfWeek === 0 ? 0 : 7 - dayOfWeek;
+    if (data.startsWith('cb:kind:')) {
+      const parts = data.split(':');
+      const id = Number(parts[2]);
+      const targetKind = parts[3] as EntryKind | undefined;
+      if (!Number.isSafeInteger(id) || id <= 0 || (targetKind !== 'saving_out' && targetKind !== 'expense')) {
+        await ctx.answerCallbackQuery({ text: 'Aksi tidak valid.' });
+        return;
+      }
+      const updated = await cfg.store.updateExpense(cfg.allowedUserId, id, { kind: targetKind });
+      if (!updated) {
+        await ctx.answerCallbackQuery({ text: 'Catatan tidak ditemukan.' });
+        await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+        return;
+      }
+      const today = wibDate(getNow());
+      const weekFrom = weekStartMonday(today);
+      const weekRows = await cfg.store.listExpenses(cfg.allowedUserId, weekFrom, today);
+      const stats = computeWeekStats(weekRows);
+      const label = targetKind === 'saving_out' ? 'Dipindah ke potong tabungan.' : 'Dipindah ke pengeluaran harian.';
+      const nextBtn =
+        targetKind === 'saving_out'
+          ? new InlineKeyboard().text('🧾 Pindah ke Harian', `cb:kind:${id}:expense`)
+          : new InlineKeyboard().text('💰 Potong Tabungan', `cb:kind:${id}:saving_out`);
+      await ctx.answerCallbackQuery({ text: label });
+      await ctx
+        .editMessageText(
+          `<b>Diperbarui</b>\n${formatRowHtml(updated, true)}\n\n<i>Sisa minggu ini: ${escapeHtml(rupiah(stats.cashRemaining))} · Tabungan: ${escapeHtml(rupiah(stats.savingIn))} / ${escapeHtml(rupiah(SAVING_TARGET))}</i>`,
+          { parse_mode: 'HTML', reply_markup: nextBtn },
+        )
+        .catch(() => {});
+      return;
+    }
 
-    const [weekRows, recentRows, savingsNet, history, memories] = await Promise.all([
-      cfg.store.listExpenses(cfg.allowedUserId, weekFrom, today),
-      cfg.store.listRecent(cfg.allowedUserId, 10),
-      cfg.store.getSavingsNet(cfg.allowedUserId),
-      loadHistory(cfg.store, cfg.allowedUserId),
-      loadStringList(cfg.store, `memories_${cfg.allowedUserId}`, MAX_MEMORIES),
-    ]);
+    if (data.startsWith('cb:rem:done:')) {
+      const date = data.slice('cb:rem:done:'.length);
+      await cfg.store.setMeta(remindersDoneKey(cfg.allowedUserId), date);
+      await ctx.answerCallbackQuery({ text: 'Sip, pengingat malam hari ini dilewati.' });
+      await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+      return;
+    }
 
-    const todayRows = weekRows.filter((r) => r.date === today);
-    const weekSummary = weekText(summarize(weekRows, weekFrom, today));
-    const todayItems = todayText(todayRows, today);
-    const stats = computeWeekStats(weekRows);
-    const savingTargetRemaining = Math.max(0, SAVING_TARGET - stats.savingIn);
-    const financeSummary = [
-      `- Rentang: ${weekFrom} s.d. ${today} (reset Senin = Rp0; sisa ${daysLeftToSunday} hari menuju Minggu)`,
-      `- Pemasukan minggu ini: ${rupiah(stats.income)} (acuan: ${rupiah(WEEKLY_INCOME)})`,
-      `- Pengeluaran minggu ini: ${rupiah(stats.cashExpense)}`,
-      `- Tabungan minggu ini: ${rupiah(stats.savingIn)} / ${rupiah(SAVING_TARGET)} (kurang ${rupiah(savingTargetRemaining)})`,
-      `- Potong tabungan minggu ini: ${rupiah(stats.savingOut)} | Saldo tabungan bersih: ${rupiah(savingsNet)}`,
-      `- Sisa uang minggu ini: ${rupiah(stats.cashRemaining)}`,
-    ].join('\n');
-    const recentItems = recentRows
-      .filter((r) => r.date !== today)
-      .map((r) => `- ${r.date}: ${kindPrefix(r.kind)}${r.item} ${rupiah(r.amount)} (${r.category})`)
-      .join('\n');
+    if (data.startsWith('cb:rem:snooze:')) {
+      const date = data.slice('cb:rem:snooze:'.length);
+      await cfg.store.setMeta(remindersSnoozeKey(cfg.allowedUserId), date);
+      await ctx.answerCallbackQuery({ text: 'Oke, pengingat dibisukan hari ini.' });
+      await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+      return;
+    }
 
-    const result = await analyze({
-      personaPrompt: cfg.personaPrompt,
-      userText,
-      today,
-      nowTime,
-      weekSummary,
-      todayItems,
-      financeSummary,
-      recentItems,
-      memories,
-      history,
-      image,
-      geminiApiKey: cfg.geminiApiKey,
-      geminiModel: cfg.geminiModel,
-      openrouterApiKey: cfg.openrouterApiKey,
-    });
+    if (data.startsWith('cb:export:')) {
+      const days = parseDaysArg(data.slice('cb:export:'.length));
+      const today = wibDate(getNow());
+      const from = addDays(today, -(days - 1));
+      await ctx.answerCallbackQuery({ text: 'Mengirim laporan...' });
+      await sendWeeklyBundle(
+        (t) => ctx.reply(t),
+        (f, c) => ctx.replyWithDocument(f, c ? { caption: c } : undefined),
+        cfg.store,
+        cfg.allowedUserId,
+        { from, to: today },
+      );
+      return;
+    }
 
-    if (!result) {
+    await ctx.answerCallbackQuery();
+  });
+
+  async function processAiTurn(ctx: Parameters<Parameters<typeof bot.on>[1]>[0], userText: string, image?: ImageInput) {
+    const msgId = ctx.message?.message_id ?? 0;
+    if (msgId && (await cfg.store.hasBatch(cfg.allowedUserId, msgId))) return;
+
+    const turn = await runAgentTurn(
+      {
+        store: cfg.store,
+        userId: cfg.allowedUserId,
+        personaPrompt: cfg.personaPrompt,
+        geminiApiKey: cfg.geminiApiKey,
+        geminiModel: cfg.geminiModel,
+        openrouterApiKey: cfg.openrouterApiKey,
+        analyze,
+      },
+      { userText, batchId: msgId, image, now: getNow() },
+    );
+
+    if (!turn) {
       await ctx.reply(
         image
           ? 'Foto belum bisa kubaca sekarang (Gemini lagi limit atau gambar kurang jelas). Kirim teks saja dulu ya.'
@@ -336,36 +310,25 @@ export function createBot(cfg: BotConfig): Bot {
       return;
     }
 
-    await Promise.all([
-      saveHistory(cfg.store, cfg.allowedUserId, history, userText, result.reply),
-      saveMemories(cfg.store, cfg.allowedUserId, memories, result.newMemories ?? [], result.forgetMemories ?? []),
-    ]);
-
-    if (result.intent === 'expense' && result.expenses.length > 0) {
-      await cfg.store.addExpenses(cfg.allowedUserId, msgId, result.expenses);
-      const saved = result.expenses
-        .map((e) => `- ${kindPrefix(e.kind)}${e.item} ${rupiah(e.amount)} (${e.category}, ${e.date})`)
-        .join('\n');
-      const hasCashExpense = result.expenses.some((e) => !e.kind || e.kind === 'expense');
-      const alert = hasCashExpense ? await checkBudgetAlert(today) : '';
-      await ctx.reply(`${result.reply}\n\nTercatat:\n${saved}${alert}`);
-      return;
-    }
-
-    if (result.intent === 'report') {
-      const range = result.reportRange ?? { from: weekFrom, to: today };
+    if (turn.intent === 'report') {
+      const range = turn.reportRange ?? { from: turn.weekFrom, to: turn.today };
       await sendWeeklyBundle(
         (t) => ctx.reply(t),
         (f, c) => ctx.replyWithDocument(f, c ? { caption: c } : undefined),
         cfg.store,
         cfg.allowedUserId,
         range,
-        result.reply,
+        turn.reply,
       );
       return;
     }
 
-    await ctx.reply(result.reply);
+    const html = formatAgentReplyHtml(turn);
+    const keyboard = buildTurnKeyboard(turn);
+    await ctx.reply(html, {
+      parse_mode: 'HTML',
+      ...(keyboard ? { reply_markup: keyboard } : {}),
+    });
   }
 
   bot.on('message:text', async (ctx) => {

@@ -22,10 +22,34 @@ export function weekStartMonday(date: string): string {
   return addDays(date, -daysSinceMonday);
 }
 
+export function wibHour(now: Date): number {
+  return new Date(now.getTime() + WIB_MS).getUTCHours();
+}
+
+export function wibDayOfWeek(now: Date): number {
+  return new Date(now.getTime() + WIB_MS).getUTCDay(); // 0=Sun..6=Sat
+}
+
 /** Returns the Sunday's date when the weekly report should be sent now, else null. */
 export function weeklyDue(now: Date, lastSent: string | null): string | null {
   const wib = new Date(now.getTime() + WIB_MS);
   if (wib.getUTCDay() !== 0 || wib.getUTCHours() < 20) return null;
   const sunday = wibDate(now);
   return lastSent === sunday ? null : sunday;
+}
+
+export type ReminderSlot = 'monday_reset' | 'lunch' | 'evening';
+
+/** Returns the proactive reminder slot due right now (WIB), once per date per slot. */
+export function reminderSlotDue(
+  now: Date,
+  sentBySlot: Partial<Record<ReminderSlot, string | null>>,
+): ReminderSlot | null {
+  const today = wibDate(now);
+  const hour = wibHour(now);
+  const day = wibDayOfWeek(now);
+  if (day === 1 && hour === 8) return sentBySlot.monday_reset === today ? null : 'monday_reset';
+  if (hour === 13) return sentBySlot.lunch === today ? null : 'lunch';
+  if (hour === 21) return sentBySlot.evening === today ? null : 'evening';
+  return null;
 }

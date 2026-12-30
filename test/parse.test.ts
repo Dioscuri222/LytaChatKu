@@ -107,6 +107,43 @@ test('normalizeAiResult extracts up to 3 stable newMemories and filters transien
   assert.equal(isStableMemory('Suka makan ramen saat malam hari'), true);
 });
 
+test('normalizeAiResult validates up to 3 agent actions and drops invalid ones', () => {
+  const r = normalizeAiResult(
+    {
+      intent: 'chat',
+      reply: 'Sudah kuberesin.',
+      expenses: [],
+      actions: [
+        { type: 'edit_expense', id: 12, amount: '18rb', kind: 'saving_out' },
+        { type: 'delete_expense', id: 15 },
+        { type: 'set_budget', amount: '350rb' },
+        { type: 'set_reminders', enabled: false }, // 4th action capped out
+      ],
+    },
+    TODAY,
+  );
+  assert.deepEqual(r?.actions, [
+    { type: 'edit_expense', id: 12, amount: 18000, kind: 'saving_out' },
+    { type: 'delete_expense', id: 15 },
+    { type: 'set_budget', amount: 350000 },
+  ]);
+
+  const bad = normalizeAiResult(
+    {
+      intent: 'chat',
+      reply: 'ok',
+      actions: [
+        { type: 'edit_expense', id: -1, amount: 10000 },
+        { type: 'edit_expense', id: 5 }, // empty patch
+        { type: 'delete_expense', id: 0 },
+        { type: 'set_reminders', enabled: false, snoozeDate: '2026-12-15' },
+      ],
+    },
+    TODAY,
+  );
+  assert.deepEqual(bad?.actions, [{ type: 'set_reminders', enabled: false, snoozeDate: '2026-12-15' }]);
+});
+
 test('tryFastExpense parses expense, income, saving_in, saving_out and skips complex text', () => {
   assert.deepEqual(tryFastExpense('kopi 25rb', TODAY), { item: 'kopi', amount: 25000, category: 'Minuman', date: TODAY });
   assert.deepEqual(tryFastExpense('15k makan siang', TODAY), { item: 'makan siang', amount: 15000, category: 'Makanan', date: TODAY });

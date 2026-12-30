@@ -1,13 +1,17 @@
-import type { Row } from './db.ts';
+import type { ExpensePatch, Row } from './db.ts';
 import type { Expense } from './parse.ts';
 
 export type Store = {
   addExpenses(userId: number, batch: number, expenses: Expense[]): Promise<void>;
+  addExpensesReturning(userId: number, batch: number, expenses: Expense[]): Promise<Row[]>;
   undoLast(userId: number): Promise<Row[]>;
+  deleteBatch(userId: number, batch: number): Promise<Row[]>;
   listExpenses(userId: number, from: string, to: string): Promise<Row[]>;
   hasBatch(userId: number, batch: number): Promise<boolean>;
   listRecent(userId: number, limit: number): Promise<Row[]>;
   findExpenses(userId: number, query: string, limit: number): Promise<Row[]>;
+  getExpenseById(userId: number, id: number): Promise<Row | null>;
+  updateExpense(userId: number, id: number, patch: ExpensePatch): Promise<Row | null>;
   updateExpenseAmount(userId: number, id: number, amount: number): Promise<boolean>;
   deleteExpenseById(userId: number, id: number): Promise<boolean>;
   getSavingsNet(userId: number): Promise<number>;
@@ -39,6 +43,28 @@ export function d1Store(db: D1Like): Store {
       await db.batch(stmts);
     },
 
+    async addExpensesReturning(userId, batch, expenses) {
+      if (expenses.length === 0) return [];
+      const stmts = expenses.map((e) =>
+        db
+          .prepare(
+            'INSERT INTO expenses (user_id, batch, item, amount, category, date, kind) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, item, amount, category, date, kind',
+          )
+          .bind(userId, batch, e.item, e.amount, e.category, e.date, e.kind ?? 'expense'),
+      );
+      const batchRes = (await db.batch(stmts)) as { results?: Row[] }[];
+      const rows: Row[] = [];
+      for (const r of batchRes) {
+        if (Array.isArray(r?.results)) rows.push(...r.results);
+      }
+      if (rows.length > 0) return rows;
+      const { results } = await db
+        .prepare('SELECT id, item, amount, category, date, kind FROM expenses WHERE user_id = ? AND batch = ? ORDER BY id')
+        .bind(userId, batch)
+        .all<Row>();
+      return results;
+    },
+
     async undoLast(userId) {
       const last = await db
         .prepare('SELECT batch FROM expenses WHERE user_id = ? ORDER BY id DESC LIMIT 1')
@@ -48,6 +74,14 @@ export function d1Store(db: D1Like): Store {
       const { results } = await db
         .prepare('DELETE FROM expenses WHERE user_id = ? AND batch = ? RETURNING id, item, amount, category, date, kind')
         .bind(userId, last.batch)
+        .all<Row>();
+      return results;
+    },
+
+    async deleteBatch(userId, batch) {
+      const { results } = await db
+        .prepare('DELETE FROM expenses WHERE user_id = ? AND batch = ? RETURNING id, item, amount, category, date, kind')
+        .bind(userId, batch)
         .all<Row>();
       return results;
     },
@@ -83,6 +117,45 @@ export function d1Store(db: D1Like): Store {
         .bind(userId, like, like, limit)
         .all<Row>();
       return results;
+    },
+
+    async getExpenseById(userId, id) {
+      const row = await db
+        .prepare('SELECT id, item, amount, category, date, kind FROM expenses WHERE user_id = ? AND id = ? LIMIT 1')
+        .bind(userId, id)
+        .first<Row>();
+      return row ?? null;
+    },
+
+    async updateExpense(userId, id, patch) {
+      const sets: string[] = [];
+      const values: unknown[] = [];
+      if (patch.item !== undefined) {
+        sets.push('item = ?');
+        values.push(patch.item);
+      }
+      if (patch.amount !== undefined) {
+        sets.push('amount = ?');
+        values.push(patch.amount);
+      }
+      if (patch.category !== undefined) {
+        sets.push('category = ?');
+        values.push(patch.category);
+      }
+      if (patch.date !== undefined) {
+        sets.push('date = ?');
+        values.push(patch.date);
+      }
+      if (patch.kind !== undefined) {
+        sets.push('kind = ?');
+        values.push(patch.kind);
+      }
+      if (sets.length === 0) return this.getExpenseById(userId, id);
+      const { results } = await db
+        .prepare(`UPDATE expenses SET ${sets.join(', ')} WHERE user_id = ? AND id = ? RETURNING id, item, amount, category, date, kind`)
+        .bind(...values, userId, id)
+        .all<Row>();
+      return results[0] ?? null;
     },
 
     async updateExpenseAmount(userId, id, amount) {

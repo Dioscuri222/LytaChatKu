@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AgentTurnResult } from '../src/agent.ts';
-import { buildReminderKeyboard, buildTurnKeyboard, escapeHtml, formatAgentReplyHtml } from '../src/format.ts';
+import { escapeHtml, formatAgentReplyHtml } from '../src/format.ts';
 
 function sampleTurn(overrides: Partial<AgentTurnResult> = {}): AgentTurnResult {
   return {
@@ -60,16 +60,25 @@ test('formatAgentReplyHtml renders HTML card with escaped text and no kas/period
   assert.ok(!/\bkas\b|\bperiode\b/i.test(html));
 });
 
-test('buildTurnKeyboard attaches Undo and Potong Tabungan for single cash expense', () => {
-  const kb = buildTurnKeyboard(sampleTurn());
-  assert.ok(kb);
-  const buttons = kb.inline_keyboard.flat();
-  assert.equal(buttons.length, 2);
-  assert.equal((buttons[0] as { callback_data?: string }).callback_data, 'cb:undo:77');
-  assert.equal((buttons[1] as { callback_data?: string }).callback_data, 'cb:kind:101:saving_out');
+test('formatAgentReplyHtml attaches official D1 snapshot on balance/savings chat questions, not casual chat', () => {
+  const chatTurn = sampleTurn({
+    intent: 'chat',
+    reply: 'Sisa uangmu lagi tipis.',
+    applied: { added: [], edited: [], deleted: [] },
+    stats: {
+      income: 420000,
+      cashExpense: 261500,
+      savingIn: 99000,
+      savingOut: 0,
+      cashRemaining: 59500,
+      savingsNet: 14000,
+      savingTarget: 120000,
+    },
+  });
+  const qHtml = formatAgentReplyHtml(chatTurn, 'Wait uang ku sekarang berapa dan tabungan?');
+  assert.match(qHtml, /Sisa minggu ini: Rp59\.500/);
+  assert.match(qHtml, /Saldo tabungan: Rp14\.000/);
 
-  const remKb = buildReminderKeyboard('2026-12-30');
-  const remButtons = remKb.inline_keyboard.flat();
-  assert.equal((remButtons[0] as { callback_data?: string }).callback_data, 'cb:rem:done:2026-12-30');
-  assert.equal((remButtons[1] as { callback_data?: string }).callback_data, 'cb:rem:snooze:2026-12-30');
+  const casualHtml = formatAgentReplyHtml(chatTurn, 'halo lyta lagi apa');
+  assert.ok(!casualHtml.includes('Sisa minggu ini:'));
 });

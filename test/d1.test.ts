@@ -67,4 +67,18 @@ test('d1Store adds, lists, undoes batches and stores meta', async () => {
   const deletedBatch = await store.deleteBatch(42, 12);
   assert.equal(deletedBatch.length, 1);
   assert.equal(await store.getExpenseById(42, inserted[0].id), null);
+
+  await store.appendLog({
+    userId: 42,
+    source: 'chat',
+    userText: 'kopi 18rb',
+    aiReply: 'Udah kucatet.',
+    intent: 'expense',
+    appliedJson: '{"added":[{"id":1}]}',
+    statsJson: '{"cashRemaining":100000}',
+  });
+  const logs = await store.listLogs(42, 5);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].user_text, 'kopi 18rb');
+  assert.equal(logs[0].intent, 'expense');
 });

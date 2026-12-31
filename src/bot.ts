@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { openDb, sqliteStore } from './db.ts';
-import { buildReminderKeyboard, escapeHtml } from './format.ts';
+import { escapeHtml } from './format.ts';
 import { createBot, parseAllowedUserId, sendWeeklyBundle } from './handlers.ts';
 import { loadPersonaPrompt } from './parse.ts';
 import { runDueReminders } from './reminders.ts';
@@ -61,11 +61,8 @@ function main(): void {
           geminiApiKey: process.env.GEMINI_API_KEY?.trim() || undefined,
           geminiModel: process.env.GEMINI_MODEL?.trim() || undefined,
           openrouterApiKey: process.env.OPENROUTER_API_KEY?.trim() || undefined,
-          sendReminder: (text, _slot, today) =>
-            bot.api.sendMessage(allowedUserId, escapeHtml(text), {
-              parse_mode: 'HTML',
-              reply_markup: buildReminderKeyboard(today),
-            }),
+          sendReminder: (text) =>
+            bot.api.sendMessage(allowedUserId, escapeHtml(text), { parse_mode: 'HTML' }),
         },
         now,
       );

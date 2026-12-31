@@ -1,6 +1,6 @@
 import { analyzeMessage, type ChatTurn, type ImageInput } from './ai.ts';
 import type { Store } from './d1.ts';
-import type { Row } from './db.ts';
+import type { LogEntry, Row } from './db.ts';
 import { isStableMemory, type DateRange, type EntryKind } from './parse.ts';
 import { rupiah, summarize, weekText } from './report.ts';
 import { weekStartMonday, wibDate, wibTime } from './time.ts';
@@ -168,6 +168,14 @@ export async function computeBudgetAlert(store: Store, userId: number, weekRows:
   return '';
 }
 
+export async function safeLog(store: Store, entry: LogEntry): Promise<void> {
+  try {
+    await store.appendLog(entry);
+  } catch (err) {
+    console.warn('[log]', (err as Error).message);
+  }
+}
+
 export async function runAgentTurn(
   deps: AgentDeps,
   input: { userText: string; batchId: number; image?: ImageInput; now?: Date },
@@ -213,7 +221,19 @@ export async function runAgentTurn(
     openrouterApiKey: deps.openrouterApiKey,
   });
 
-  if (!result) return null;
+  if (!result) {
+    await safeLog(deps.store, {
+      userId: deps.userId,
+      source: input.image ? 'photo' : 'chat',
+      userText: input.userText,
+      aiReply: '[AI unavailable]',
+      intent: 'error',
+      appliedJson: '{}',
+      statsJson: JSON.stringify({ ...initialStats, savingsNet }),
+      aiMeta: 'null_result',
+    });
+    return null;
+  }
 
   await Promise.all([
     saveHistory(deps.store, deps.userId, history, input.userText, result.reply),
@@ -272,7 +292,7 @@ export async function runAgentTurn(
     applied.edited.some((r) => !r.kind || r.kind === 'expense');
   const budgetAlert = hasCashChange ? await computeBudgetAlert(deps.store, deps.userId, finalWeekRows, weekFrom, today) : '';
 
-  return {
+  const turnResult: AgentTurnResult = {
     ok: true,
     intent: result.intent,
     reply: result.reply,
@@ -288,4 +308,22 @@ export async function runAgentTurn(
       savingTarget: SAVING_TARGET,
     },
   };
+
+  await safeLog(deps.store, {
+    userId: deps.userId,
+    source: input.image ? 'photo' : 'chat',
+    userText: input.userText,
+    aiReply: result.reply,
+    intent: result.intent,
+    appliedJson: JSON.stringify({
+      added: applied.added.map((r) => ({ id: r.id, item: r.item, amount: r.amount, kind: r.kind })),
+      edited: applied.edited.map((r) => ({ id: r.id, item: r.item, amount: r.amount, kind: r.kind })),
+      deleted: applied.deleted.map((r) => ({ id: r.id, item: r.item, amount: r.amount, kind: r.kind })),
+      ...(applied.budgetSet !== undefined ? { budgetSet: applied.budgetSet } : {}),
+      ...(applied.remindersUpdated ? { remindersUpdated: applied.remindersUpdated } : {}),
+    }),
+    statsJson: JSON.stringify(turnResult.stats),
+  });
+
+  return turnResult;
 }

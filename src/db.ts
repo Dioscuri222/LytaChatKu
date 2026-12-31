@@ -12,6 +12,31 @@ export type ExpensePatch = {
   kind?: EntryKind;
 };
 
+export type LogEntry = {
+  userId: number;
+  source: string;
+  userText: string;
+  aiReply: string;
+  intent: string;
+  appliedJson: string;
+  statsJson: string;
+  aiMeta?: string;
+};
+
+export type LogRow = {
+  id: number;
+  source: string;
+  user_text: string;
+  ai_reply: string;
+  intent: string;
+  applied_json: string;
+  stats_json: string;
+  ai_meta: string;
+  created_at: string;
+};
+
+const MAX_CHAT_LOGS = 200;
+
 export function openDb(path: string): DatabaseSync {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
@@ -29,6 +54,19 @@ export function openDb(path: string): DatabaseSync {
     );
     CREATE INDEX IF NOT EXISTS expenses_user_date ON expenses (user_id, date);
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS chat_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      source TEXT NOT NULL,
+      user_text TEXT NOT NULL,
+      ai_reply TEXT NOT NULL,
+      intent TEXT NOT NULL,
+      applied_json TEXT NOT NULL,
+      stats_json TEXT NOT NULL,
+      ai_meta TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS chat_logs_user_id ON chat_logs (user_id, id DESC);
   `);
   try {
     db.exec("ALTER TABLE expenses ADD COLUMN kind TEXT NOT NULL DEFAULT 'expense'");
@@ -165,6 +203,32 @@ export function setMeta(db: DatabaseSync, key: string, value: string): void {
   db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, value);
 }
 
+export function appendLog(db: DatabaseSync, entry: LogEntry): void {
+  db.prepare(
+    'INSERT INTO chat_logs (user_id, source, user_text, ai_reply, intent, applied_json, stats_json, ai_meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    entry.userId,
+    entry.source.slice(0, 32),
+    entry.userText.slice(0, 500),
+    entry.aiReply.slice(0, 800),
+    entry.intent.slice(0, 32),
+    entry.appliedJson.slice(0, 1500),
+    entry.statsJson.slice(0, 500),
+    (entry.aiMeta ?? '').slice(0, 200),
+  );
+  db.prepare(
+    'DELETE FROM chat_logs WHERE user_id = ? AND id NOT IN (SELECT id FROM chat_logs WHERE user_id = ? ORDER BY id DESC LIMIT ?)',
+  ).run(entry.userId, entry.userId, MAX_CHAT_LOGS);
+}
+
+export function listLogs(db: DatabaseSync, userId: number, limit = 20): LogRow[] {
+  return db
+    .prepare(
+      'SELECT id, source, user_text, ai_reply, intent, applied_json, stats_json, ai_meta, created_at FROM chat_logs WHERE user_id = ? ORDER BY id DESC LIMIT ?',
+    )
+    .all(userId, limit) as LogRow[];
+}
+
 export function sqliteStore(db: DatabaseSync) {
   return {
     addExpenses: async (userId: number, batch: number, expenses: Expense[]) => addExpenses(db, userId, batch, expenses),
@@ -183,5 +247,7 @@ export function sqliteStore(db: DatabaseSync) {
     getSavingsNet: async (userId: number) => getSavingsNet(db, userId),
     getMeta: async (key: string) => getMeta(db, key),
     setMeta: async (key: string, value: string) => setMeta(db, key, value),
+    appendLog: async (entry: LogEntry) => appendLog(db, entry),
+    listLogs: async (userId: number, limit = 20) => listLogs(db, userId, limit),
   };
 }

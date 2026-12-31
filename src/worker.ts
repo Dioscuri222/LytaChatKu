@@ -1,7 +1,7 @@
 import { webhookCallback } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { d1Store, type D1Like } from './d1.ts';
-import { buildReminderKeyboard, escapeHtml } from './format.ts';
+import { escapeHtml } from './format.ts';
 import { createBot, parseAllowedUserId, sendWeeklyBundle } from './handlers.ts';
 import { runDueReminders } from './reminders.ts';
 import { weekStartMonday, weeklyDue } from './time.ts';
@@ -81,11 +81,8 @@ export default {
         geminiApiKey: env.GEMINI_API_KEY,
         geminiModel: env.GEMINI_MODEL,
         openrouterApiKey: env.OPENROUTER_API_KEY,
-        sendReminder: (text, _slot, today) =>
-          bot.api.sendMessage(allowedUserId, escapeHtml(text), {
-            parse_mode: 'HTML',
-            reply_markup: buildReminderKeyboard(today),
-          }),
+        sendReminder: (text) =>
+          bot.api.sendMessage(allowedUserId, escapeHtml(text), { parse_mode: 'HTML' }),
       },
       now,
     );

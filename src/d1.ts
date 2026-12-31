@@ -1,5 +1,7 @@
-import type { ExpensePatch, Row } from './db.ts';
+import type { ExpensePatch, LogEntry, LogRow, Row } from './db.ts';
 import type { Expense } from './parse.ts';
+
+const MAX_CHAT_LOGS = 200;
 
 export type Store = {
   addExpenses(userId: number, batch: number, expenses: Expense[]): Promise<void>;
@@ -17,6 +19,8 @@ export type Store = {
   getSavingsNet(userId: number): Promise<number>;
   getMeta(key: string): Promise<string | null>;
   setMeta(key: string, value: string): Promise<void>;
+  appendLog(entry: LogEntry): Promise<void>;
+  listLogs(userId: number, limit?: number): Promise<LogRow[]>;
 };
 
 export type D1StatementLike = {
@@ -194,6 +198,40 @@ export function d1Store(db: D1Like): Store {
         .prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')
         .bind(key, value)
         .run();
+    },
+
+    async appendLog(entry) {
+      await db.batch([
+        db
+          .prepare(
+            'INSERT INTO chat_logs (user_id, source, user_text, ai_reply, intent, applied_json, stats_json, ai_meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          )
+          .bind(
+            entry.userId,
+            entry.source.slice(0, 32),
+            entry.userText.slice(0, 500),
+            entry.aiReply.slice(0, 800),
+            entry.intent.slice(0, 32),
+            entry.appliedJson.slice(0, 1500),
+            entry.statsJson.slice(0, 500),
+            (entry.aiMeta ?? '').slice(0, 200),
+          ),
+        db
+          .prepare(
+            'DELETE FROM chat_logs WHERE user_id = ? AND id NOT IN (SELECT id FROM chat_logs WHERE user_id = ? ORDER BY id DESC LIMIT ?)',
+          )
+          .bind(entry.userId, entry.userId, MAX_CHAT_LOGS),
+      ]);
+    },
+
+    async listLogs(userId, limit = 20) {
+      const { results } = await db
+        .prepare(
+          'SELECT id, source, user_text, ai_reply, intent, applied_json, stats_json, ai_meta, created_at FROM chat_logs WHERE user_id = ? ORDER BY id DESC LIMIT ?',
+        )
+        .bind(userId, limit)
+        .all<LogRow>();
+      return results;
     },
   };
 }

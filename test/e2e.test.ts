@@ -351,9 +351,14 @@ test('E2E: chat actions edit/delete with ID guardrail, inline Undo/Potong Tabung
   await bot.handleUpdate(cbUndo);
   assert.equal((await store.listExpenses(USER_ID, '2026-12-15', '2026-12-15')).length, 0);
 
-  // 5. /remind command
+  // 5. /remind command + audit log verification
   await bot.handleUpdate(textUpdate(5, 905, '/remind off'));
   assert.equal(await store.getMeta(`reminders_enabled_${USER_ID}`), '0');
   await bot.handleUpdate(textUpdate(6, 906, '/remind on'));
   assert.equal(await store.getMeta(`reminders_enabled_${USER_ID}`), '1');
+
+  const logs = await store.listLogs(USER_ID, 10);
+  assert.ok(logs.length >= 4); // 2 chat turns + 2 inline callbacks
+  assert.ok(logs.some((l) => l.source === 'chat' && l.user_text.includes('kopi 25rb')));
+  assert.ok(logs.some((l) => l.source === 'callback' && l.user_text === 'cb:undo:901'));
 });

@@ -1,9 +1,9 @@
-import { Bot, InlineKeyboard, InputFile } from 'grammy';
+import { Bot, InputFile } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
-import { computeWeekStats, kindPrefix, runAgentTurn, SAVING_TARGET } from './agent.ts';
+import { computeWeekStats, kindPrefix, runAgentTurn, safeLog, SAVING_TARGET } from './agent.ts';
 import { analyzeMessage, toBase64, type ImageInput } from './ai.ts';
 import type { Store } from './d1.ts';
-import { buildReportKeyboard, buildTurnKeyboard, escapeHtml, formatAgentReplyHtml, formatRowHtml } from './format.ts';
+import { escapeHtml, formatAgentReplyHtml, formatRowHtml } from './format.ts';
 import { parseAmount, type DateRange, type EntryKind } from './parse.ts';
 import { remindersDoneKey, remindersEnabledKey, remindersSnoozeKey } from './reminders.ts';
 import { defaultNote, rupiah, summarize, toHtml, toKeepText, todayText, weekText } from './report.ts';
@@ -163,7 +163,7 @@ export function createBot(cfg: BotConfig): Bot {
   bot.command('today', async (ctx) => {
     const today = wibDate(getNow());
     const rows = await cfg.store.listExpenses(cfg.allowedUserId, today, today);
-    return ctx.reply(todayText(rows, today), { reply_markup: buildReportKeyboard(7) });
+    return ctx.reply(todayText(rows, today));
   });
 
   bot.command('report', async (ctx) => {
@@ -171,7 +171,7 @@ export function createBot(cfg: BotConfig): Bot {
     const days = parseDaysArg(ctx.match);
     const from = addDays(today, -(days - 1));
     const rows = await cfg.store.listExpenses(cfg.allowedUserId, from, today);
-    return ctx.reply(weekText(summarize(rows, from, today)), { reply_markup: buildReportKeyboard(days) });
+    return ctx.reply(weekText(summarize(rows, from, today)));
   });
 
   bot.command('export', async (ctx) => {
@@ -210,6 +210,15 @@ export function createBot(cfg: BotConfig): Bot {
         return;
       }
       const lines = removed.map((r) => `• <s>${escapeHtml(kindPrefix(r.kind) + r.item + ' ' + rupiah(r.amount))}</s>`);
+      await safeLog(cfg.store, {
+        userId: cfg.allowedUserId,
+        source: 'callback',
+        userText: data,
+        aiReply: 'Catatan dibatalkan.',
+        intent: 'callback',
+        appliedJson: JSON.stringify({ deleted: removed.map((r) => ({ id: r.id, item: r.item, amount: r.amount, kind: r.kind })) }),
+        statsJson: '{}',
+      });
       await ctx.answerCallbackQuery({ text: 'Catatan dibatalkan.' });
       await ctx
         .editMessageText(`<b>Dibatalkan</b>\n${lines.join('\n')}`, { parse_mode: 'HTML' })
@@ -236,15 +245,20 @@ export function createBot(cfg: BotConfig): Bot {
       const weekRows = await cfg.store.listExpenses(cfg.allowedUserId, weekFrom, today);
       const stats = computeWeekStats(weekRows);
       const label = targetKind === 'saving_out' ? 'Dipindah ke potong tabungan.' : 'Dipindah ke pengeluaran harian.';
-      const nextBtn =
-        targetKind === 'saving_out'
-          ? new InlineKeyboard().text('🧾 Pindah ke Harian', `cb:kind:${id}:expense`)
-          : new InlineKeyboard().text('💰 Potong Tabungan', `cb:kind:${id}:saving_out`);
+      await safeLog(cfg.store, {
+        userId: cfg.allowedUserId,
+        source: 'callback',
+        userText: data,
+        aiReply: label,
+        intent: 'callback',
+        appliedJson: JSON.stringify({ edited: [{ id: updated.id, item: updated.item, amount: updated.amount, kind: updated.kind }] }),
+        statsJson: JSON.stringify(stats),
+      });
       await ctx.answerCallbackQuery({ text: label });
       await ctx
         .editMessageText(
           `<b>Diperbarui</b>\n${formatRowHtml(updated, true)}\n\n<i>Sisa minggu ini: ${escapeHtml(rupiah(stats.cashRemaining))} · Tabungan: ${escapeHtml(rupiah(stats.savingIn))} / ${escapeHtml(rupiah(SAVING_TARGET))}</i>`,
-          { parse_mode: 'HTML', reply_markup: nextBtn },
+          { parse_mode: 'HTML' },
         )
         .catch(() => {});
       return;
@@ -323,12 +337,8 @@ export function createBot(cfg: BotConfig): Bot {
       return;
     }
 
-    const html = formatAgentReplyHtml(turn);
-    const keyboard = buildTurnKeyboard(turn);
-    await ctx.reply(html, {
-      parse_mode: 'HTML',
-      ...(keyboard ? { reply_markup: keyboard } : {}),
-    });
+    const html = formatAgentReplyHtml(turn, userText);
+    await ctx.reply(html, { parse_mode: 'HTML' });
   }
 
   bot.on('message:text', async (ctx) => {

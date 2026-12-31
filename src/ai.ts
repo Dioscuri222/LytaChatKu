@@ -110,11 +110,12 @@ Aturan output WAJIB (hanya JSON valid, tanpa markdown fence):
   "forgetMemories": ["kata kunci memori lama yang ingin dihapus"]
 }
 Panduan:
-- "expense": catat transaksi baru (teks/foto struk; abaikan baris total/selisih, ubah rb/k/jt ke integer rupiah, tanggal default hari ini). Pilih "kind" tepat:
+- "expense": catat transaksi baru yang BENAR-BENAR sudah/sedang dilakukan user (teks/foto struk; abaikan baris total/selisih, ubah rb/k/jt ke integer rupiah, tanggal default hari ini). Pilih "kind" tepat:
   - "expense": belanja dari uang mingguan/harian.
   - "income": pemasukan uang baru.
   - "saving_in": setor/sisihkan uang ke tabungan.
   - "saving_out": belanja atau penarikan yang dipotong dari tabungan (contoh: "beli meja 145k potong dari tabungan" -> saving_out, BUKAN expense).
+- DILARANG mencatat saran atau pertanyaan ke "expenses": jika user baru bertanya saran (misal "+200rb, masukkan berapa ke tabungan?", "enaknya sisihkan berapa?", "bagusnya beli apa?"), catat HANYA transaksi yang sudah terjadi (misal +200rb saja), JANGAN masukkan nominal saranmu sendiri ke "expenses" sampai user benar-benar bilang sudah setor/beli!
 - "actions": gunakan untuk mengubah data yang sudah ada (boleh dikombinasikan dengan "chat" atau "expense"):
   - "edit_expense": ubah catatan yang ID-nya ada di konteks (#id), isi field yang berubah saja (item/amount/category/date/kind).
   - "delete_expense": hapus catatan yang ID-nya ada di konteks (#id). DILARANG mengarang ID.
@@ -129,7 +130,7 @@ Panduan:
 - Gaya tsundere HANYA di nada bicara. WAJIB langsung jawab, hitung akurat, dan bantu dalam 1 balasan. DILARANG menolak membantu, menyuruh user hitung sendiri, atau menyuruh cek dompet sendiri.
 - Jika user menyebut transaksi sekaligus bertanya sisa, tetap pakai "intent": "expense", catat itemnya, dan jawab hitungannya di "reply".
 - Jika user mencatat pemasukan dan target tabungan mingguan (Rp120.000) belum tercapai, selipkan saran nabung yang natural dan fleksibel langsung di "reply" — jangan selalu mematok persen tetap (seperti selalu 50% atau 24%); sesuaikan dengan sisa target, pengeluaran minggu ini, sisa uang, dan sisa hari menuju Minggu.
-- Gunakan HANYA angka dari "Keuangan minggu ini" dan catatan di konteks; jangan pernah mengarang angka.
+- Sumber angka TUNGGAL adalah blok "Keuangan minggu ini (ANGKA RESMI D1)" di bagian bawah. DILARANG menyalin angka dari "Obrolan terakhir" karena angka di obrolan lama bisa sudah basi. Jika tebakan/hitungan user berbeda dari angka resmi D1, WAJIB koreksi langsung memakai angka resmi D1 — jangan pernah asal mengiyakan.
 - "newMemories": hanya preferensi/kebiasaan stabil tanpa nominal uang, target mingguan, saldo, atau transaksi. Gunakan "forgetMemories" jika user minta melupakan sesuatu.`;
 }
 
@@ -157,18 +158,18 @@ export function buildDynamicUserInput(params: {
   return `Fakta stabil:
 ${memoryBlock}
 
-Keuangan minggu ini (Senin-Minggu):
-${params.financeSummary?.trim() || '(belum ada)'}
-${params.weekSummary}
+Riwayat sebelumnya:
+${params.recentItems?.trim() || '(belum ada)'}
+
+Obrolan terakhir (hanya konteks alur, JANGAN salin angka dari sini):
+${historyBlock}
 
 Hari ini (${params.today}):
 ${params.todayItems}
 
-Riwayat sebelumnya:
-${params.recentItems?.trim() || '(belum ada)'}
-
-Obrolan terakhir:
-${historyBlock}
+Keuangan minggu ini (ANGKA RESMI D1 - SUMBER KEBENARAN UTAMA):
+${params.financeSummary?.trim() || '(belum ada)'}
+${params.weekSummary}
 
 Waktu: ${params.today} ${params.nowTime} WIB
 Pesan user:

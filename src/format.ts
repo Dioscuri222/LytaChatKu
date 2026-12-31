@@ -1,4 +1,3 @@
-import { InlineKeyboard } from 'grammy';
 import { kindPrefix, type AgentTurnResult } from './agent.ts';
 import type { Row } from './db.ts';
 import { rupiah } from './report.ts';
@@ -13,7 +12,14 @@ export function formatRowHtml(r: Row, includeId = false): string {
   return `• <b>${escapeHtml(main)}</b> <i>(${escapeHtml(r.category)}, ${escapeHtml(r.date)})</i>`;
 }
 
-export function formatAgentReplyHtml(turn: AgentTurnResult): string {
+const FINANCE_QUERY_RE =
+  /\b(uang(?:ku|mu|nya)?|sisa|saldo|minus|tabungan(?:ku|mu)?|nabung|pengeluaran|pemasukan|habis|total|budget|target)\b/i;
+
+export function isFinanceQuestion(text: string): boolean {
+  return FINANCE_QUERY_RE.test(text);
+}
+
+export function formatAgentReplyHtml(turn: AgentTurnResult, userText = ''): string {
   const parts: string[] = [escapeHtml(turn.reply)];
   const { added, edited, deleted, budgetSet, remindersUpdated } = turn.applied;
 
@@ -45,9 +51,12 @@ export function formatAgentReplyHtml(turn: AgentTurnResult): string {
   }
 
   const hasMoneyMutation = added.length > 0 || edited.length > 0 || deleted.length > 0;
-  if (hasMoneyMutation) {
+  const showSnapshot = hasMoneyMutation || (userText.length > 0 && isFinanceQuestion(userText));
+  if (showSnapshot) {
+    const showNetSavings = /tabungan|nabung/i.test(userText) || turn.stats.savingsNet !== turn.stats.savingIn;
+    const netPart = showNetSavings ? ` · Saldo tabungan: ${escapeHtml(rupiah(turn.stats.savingsNet))}` : '';
     parts.push(
-      `<i>Sisa minggu ini: ${escapeHtml(rupiah(turn.stats.cashRemaining))} · Tabungan: ${escapeHtml(rupiah(turn.stats.savingIn))} / ${escapeHtml(rupiah(turn.stats.savingTarget))}</i>`,
+      `<i>Sisa minggu ini: ${escapeHtml(rupiah(turn.stats.cashRemaining))} · Tabungan: ${escapeHtml(rupiah(turn.stats.savingIn))} / ${escapeHtml(rupiah(turn.stats.savingTarget))}${netPart}</i>`,
     );
   }
 
@@ -56,30 +65,4 @@ export function formatAgentReplyHtml(turn: AgentTurnResult): string {
   }
 
   return parts.join('\n\n');
-}
-
-export function buildTurnKeyboard(turn: AgentTurnResult): InlineKeyboard | undefined {
-  const { added } = turn.applied;
-  if (added.length === 0) return undefined;
-
-  const kb = new InlineKeyboard().text('↩ Undo', `cb:undo:${turn.batchId}`);
-  if (added.length === 1) {
-    const row = added[0];
-    if (!row.kind || row.kind === 'expense') {
-      kb.text('💰 Potong Tabungan', `cb:kind:${row.id}:saving_out`);
-    } else if (row.kind === 'saving_out') {
-      kb.text('🧾 Pindah ke Harian', `cb:kind:${row.id}:expense`);
-    }
-  }
-  return kb;
-}
-
-export function buildReminderKeyboard(today: string): InlineKeyboard {
-  return new InlineKeyboard()
-    .text('✅ Sudah catat semua', `cb:rem:done:${today}`)
-    .text('🔕 Bisukan hari ini', `cb:rem:snooze:${today}`);
-}
-
-export function buildReportKeyboard(days = 7): InlineKeyboard {
-  return new InlineKeyboard().text('📄 Export Keep & HTML', `cb:export:${days}`);
 }

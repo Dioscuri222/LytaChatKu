@@ -1,4 +1,4 @@
-import { buildFinanceSummary, computeWeekStats, SAVING_TARGET } from './agent.ts';
+import { buildFinanceSummary, computeWeekStats, safeLog, SAVING_TARGET } from './agent.ts';
 import { generateReminderMessage } from './ai.ts';
 import type { Store } from './d1.ts';
 import { rupiah } from './report.ts';
@@ -45,7 +45,7 @@ function fallbackReminderText(slot: ReminderSlot, savingRemaining: number, cashR
   if (savingRemaining > 0) {
     return `Malam-malam cek sebentar ya: tabungan minggu ini masih kurang ${rupiah(savingRemaining)} dari target ${rupiah(SAVING_TARGET)}. Kalau ada pengeluaran hari ini, catet sekarang biar nggak lupa.`;
   }
-  return 'Udah malam, hari ini belum ada catatan sama sekali. Kalau memang nggak jajan tinggal klik tombol di bawah ya.';
+  return 'Udah malam, hari ini belum ada catatan sama sekali. Kalau memang lagi irit nggak jajan, keren juga sih.';
 }
 
 export async function runDueReminders(deps: ReminderDeps, now = new Date()): Promise<ReminderRunResult> {
@@ -116,6 +116,18 @@ export async function runDueReminders(deps: ReminderDeps, now = new Date()): Pro
   const text = aiText ?? fallbackReminderText(slot, savingRemaining, stats.cashRemaining);
 
   await deps.sendReminder(text, slot, today);
-  await deps.store.setMeta(reminderSentKey(deps.userId, slot), today);
+  await Promise.all([
+    deps.store.setMeta(reminderSentKey(deps.userId, slot), today),
+    safeLog(deps.store, {
+      userId: deps.userId,
+      source: 'reminder',
+      userText: `[cron:${slot}] ${reason}`,
+      aiReply: text,
+      intent: slot,
+      appliedJson: '{}',
+      statsJson: JSON.stringify({ ...stats, savingsNet }),
+      aiMeta: usedFallback ? 'fallback' : 'ai',
+    }),
+  ]);
   return { sent: true, slot, text, usedFallback };
 }

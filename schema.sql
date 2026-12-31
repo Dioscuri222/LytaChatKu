@@ -16,3 +16,18 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS chat_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  user_text TEXT NOT NULL,
+  ai_reply TEXT NOT NULL,
+  intent TEXT NOT NULL,
+  applied_json TEXT NOT NULL,
+  stats_json TEXT NOT NULL,
+  ai_meta TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS chat_logs_user_id ON chat_logs (user_id, id DESC);

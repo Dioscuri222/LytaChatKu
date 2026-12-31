@@ -10,6 +10,8 @@ test('buildStaticSystemInstruction stays 100% static for Gemini implicit caching
   assert.match(sys, /Sakurai Mika/);
   assert.match(sys, /"newMemories"/);
   assert.match(sys, /DILARANG menolak membantu/);
+  assert.match(sys, /DILARANG mencatat saran atau pertanyaan/);
+  assert.match(sys, /DILARANG menyalin angka dari "Obrolan terakhir"/);
   assert.ok(!sys.includes('2026-12-15'));
   assert.ok(!sys.includes('WIB'));
 });
@@ -34,6 +36,10 @@ test('buildDynamicUserInput embeds WIB clock, memories, today items, recent item
   assert.match(input, /Fasya lagi di Jogja/);
   assert.match(input, /User: Catat 1-6 Des/);
   assert.match(input, /Pesan user:\njam berapa\?/);
+  assert.ok(
+    input.indexOf('Obrolan terakhir') < input.indexOf('Keuangan minggu ini (ANGKA RESMI D1'),
+    'Official D1 summary must appear after chat history to prevent recency-bias hallucinations',
+  );
 });
 
 test('toBase64 encodes bytes identically in Node and Workers', () => {

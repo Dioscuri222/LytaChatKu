@@ -301,6 +301,9 @@ export function createBot(cfg: BotConfig): Bot {
   async function processAiTurn(ctx: Parameters<Parameters<typeof bot.on>[1]>[0], userText: string, image?: ImageInput) {
     const msgId = ctx.message?.message_id ?? 0;
     if (msgId && (await cfg.store.hasBatch(cfg.allowedUserId, msgId))) return;
+    if (typeof ctx.replyWithChatAction === 'function') {
+      void ctx.replyWithChatAction('typing').catch(() => {});
+    }
 
     const turn = await runAgentTurn(
       {

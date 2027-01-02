@@ -204,6 +204,7 @@ export async function runAgentTurn(
     .map((r) => `- #${r.id} ${r.date}: ${kindPrefix(r.kind)}${r.item} ${rupiah(r.amount)} (${r.category})`)
     .join('\n');
 
+  const aiStartedAt = Date.now();
   const result = await analyze({
     personaPrompt: deps.personaPrompt,
     userText: input.userText,
@@ -220,6 +221,7 @@ export async function runAgentTurn(
     geminiModel: deps.geminiModel,
     openrouterApiKey: deps.openrouterApiKey,
   });
+  const aiElapsedMs = Date.now() - aiStartedAt;
 
   if (!result) {
     await safeLog(deps.store, {
@@ -230,7 +232,7 @@ export async function runAgentTurn(
       intent: 'error',
       appliedJson: '{}',
       statsJson: JSON.stringify({ ...initialStats, savingsNet }),
-      aiMeta: 'null_result',
+      aiMeta: `null_result ${aiElapsedMs}ms`,
     });
     return null;
   }
@@ -323,6 +325,7 @@ export async function runAgentTurn(
       ...(applied.remindersUpdated ? { remindersUpdated: applied.remindersUpdated } : {}),
     }),
     statsJson: JSON.stringify(turnResult.stats),
+    aiMeta: `${result.provider ?? 'ai'} ${aiElapsedMs}ms`,
   });
 
   return turnResult;

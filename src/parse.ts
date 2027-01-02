@@ -16,6 +16,7 @@ export type AiResult = {
   reportRange?: DateRange;
   newMemories?: string[];
   forgetMemories?: string[];
+  provider?: string;
 };
 export type Provider = { name: string; run: () => Promise<string> };
 
@@ -181,7 +182,7 @@ export async function firstValid(providers: Provider[], today: string): Promise<
   for (const p of providers) {
     try {
       const result = normalizeAiResult(extractJson(await p.run()), today);
-      if (result) return result;
+      if (result) return { ...result, provider: p.name };
       console.warn(`[ai] ${p.name}: invalid JSON, trying next`);
     } catch (err) {
       console.warn(`[ai] ${p.name}: ${(err as Error).message}`);

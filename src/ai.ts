@@ -4,7 +4,7 @@ import { CATEGORIES, firstValid, pickFreeModels, type AiResult, type Provider } 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 const TOTAL_DEADLINE_MS = 18_000;
-const GEMINI_TIMEOUT_MS = 9_000;
+const GEMINI_TIMEOUT_MS = 6_000;
 const OPENROUTER_MODELS_TIMEOUT_MS = 3_000;
 const OPENROUTER_TIMEOUT_MS = 4_500;
 const OPENROUTER_RETRIES = 2;
